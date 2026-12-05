@@ -2,6 +2,8 @@
 
 * Fix: the logs page did not display – bh-wp-logger 0.4.0 added `$plugin_slug` as the second argument of its `{$plugin_slug}_bh_wp_logger_column` filter, a fatal `TypeError` in `Klaviyo_Logs::link_to_klaviyo_profile_search()` whenever there was a log entry to print
 * Fix: every hook is registered through `add_action()` / `add_filter()` wrappers (`src/wp-includes/functions-hooks.php`) which catch and log what the callback throws; a failing filter passes its value on unfiltered. Outside production the exception is rethrown after logging
+* Fix: fatal error with bh-wp-logger 0.6.0, which requires `get_plugin_slug_underscored()` of its settings – added to `Settings`
+* Update bh-wp-logger to 0.6.0
 * Dev: `development-plugin`, mounted by wp-env only, with REST endpoints to write to and empty the plugin's log when arranging E2E tests
 * Dev: Playwright test for the logs page
 
