@@ -4,6 +4,7 @@ namespace BrianHenryIE\WP_Autologin_URLs;
 
 use BrianHenryIE\WP_Autologin_URLs\Admin\Plugins_Page;
 use BrianHenryIE\WP_Autologin_URLs\Admin\Users_List_Table;
+use BrianHenryIE\WP_Autologin_URLs\Logger\Klaviyo_Logs;
 use BrianHenryIE\WP_Autologin_URLs\Login\Login_Ajax;
 use BrianHenryIE\WP_Autologin_URLs\Login\Login_Assets;
 use BrianHenryIE\WP_Autologin_URLs\WooCommerce\Admin_Order_UI;
@@ -50,6 +51,25 @@ class BH_WP_Autologin_URLs_Unit_Test extends \BrianHenryIE\WP_Autologin_URLs\Uni
 			'determine_current_user',
 			array( new AnyInstance( Login::class ), 'process' ),
 			30
+		);
+
+		$settings = $this->makeEmpty( Settings_Interface::class );
+		$api      = $this->makeEmpty( API_Interface::class );
+		new BH_WP_Autologin_URLs( $api, $settings, $this->logger );
+	}
+
+	/**
+	 * The logger library, bh-wp-logger, passes six arguments to its column filter.
+	 *
+	 * @covers ::define_logger_hooks
+	 */
+	public function test_define_logger_hooks(): void {
+
+		\WP_Mock::expectFilterAdded(
+			'bh-wp-autologin-urls_bh_wp_logger_column',
+			array( new AnyInstance( Klaviyo_Logs::class ), 'link_to_klaviyo_profile_search' ),
+			10,
+			6
 		);
 
 		$settings = $this->makeEmpty( Settings_Interface::class );

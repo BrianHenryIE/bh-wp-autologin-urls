@@ -19,6 +19,7 @@ use DateTimeZone;
 use Exception;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerInterface;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerAwareTrait;
+use function BrianHenryIE\WP_Autologin_URLs\add_action;
 use wpdb;
 
 /**

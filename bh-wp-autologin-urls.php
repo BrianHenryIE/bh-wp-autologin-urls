@@ -10,7 +10,7 @@
  * Plugin Name:       Magic Emails & Autologin URLs
  * Plugin URI:        https://wordpress.org/BrianHenryIE/bh-wp-autologin-urls
  * Description:       Log in users via emails sent from WordPress.
- * Version:           2.7.0
+ * Version:           2.7.1
  * Requires at least: 6.8
  * Tested up to:      7.1
  * Requires PHP:      8.1
@@ -40,11 +40,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/vendor-prefixed/autoload.php';
+// Functions are not autoloaded: the `BrianHenryIE\WP_Autologin_URLs\add_action()` and `BrianHenryIE\WP_Autologin_URLs\add_filter()` the classes register their hooks with.
+require_once __DIR__ . '/src/wp-includes/functions-hooks.php';
 
 /**
  * Currently plugin version.
  */
-define( 'BH_WP_AUTOLOGIN_URLS_VERSION', '2.7.0' );
+define( 'BH_WP_AUTOLOGIN_URLS_VERSION', '2.7.1' );
 define( 'BH_WP_AUTOLOGIN_URLS_BASENAME', plugin_basename( __FILE__ ) );
 
 /**

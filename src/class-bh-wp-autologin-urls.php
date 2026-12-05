@@ -33,6 +33,8 @@ use BrianHenryIE\WP_Autologin_URLs\WP_Includes\WP_Mail;
 use Exception;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerInterface;
 use WP_CLI;
+use function BrianHenryIE\WP_Autologin_URLs\add_action;
+use function BrianHenryIE\WP_Autologin_URLs\add_filter;
 
 /**
  * The core plugin class.
@@ -281,7 +283,7 @@ class BH_WP_Autologin_URLs {
 
 		$klaviyo_logs = new Klaviyo_Logs();
 
-		add_filter( 'bh-wp-autologin-urls_bh_wp_logger_column', array( $klaviyo_logs, 'link_to_klaviyo_profile_search' ), 10, 5 );
+		add_filter( 'bh-wp-autologin-urls_bh_wp_logger_column', array( $klaviyo_logs, 'link_to_klaviyo_profile_search' ), 10, 6 );
 	}
 
 	/**

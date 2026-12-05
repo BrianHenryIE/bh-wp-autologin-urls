@@ -19,6 +19,7 @@ use BrianHenryIE\WP_Autologin_URLs\WooCommerce\Checkout;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerAwareTrait;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerInterface;
 use WP_User;
+use function BrianHenryIE\WP_Autologin_URLs\add_action;
 
 /**
  * The actual logging-in functionality of the plugin.
