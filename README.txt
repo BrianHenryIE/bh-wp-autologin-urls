@@ -3,7 +3,7 @@ Contributors: BrianHenryIE
 Donate link: https://BrianHenry.ie
 Tags: magic-link, email, login, newsletter, wp_mail
 Requires at least: 6.8
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
 Stable tag: 2.7.1
 License: GPLv2 or later
