@@ -60,8 +60,12 @@ class Settings implements Settings_Interface, Logger_Settings_Interface {
 	 * @return int The expiry time in seconds, as set on the settings page.
 	 */
 	public function get_expiry_age(): int {
-		$expiry_time = get_option( 'bh_wp_autologin_urls_seconds_until_expiry', 604800 );
-		return intval( $expiry_time ) > 0 ? intval( $expiry_time ) : 604800;
+		$default_expiry_seconds = 604800;
+		$expiry_time            = get_option( 'bh_wp_autologin_urls_seconds_until_expiry', $default_expiry_seconds );
+		if ( ! is_numeric( $expiry_time ) ) {
+			return $default_expiry_seconds;
+		}
+		return intval( $expiry_time ) > 0 ? intval( $expiry_time ) : $default_expiry_seconds;
 	}
 
 	/**
@@ -95,6 +99,8 @@ class Settings implements Settings_Interface, Logger_Settings_Interface {
 
 		$disallowed_subjects_regex_dictionary = is_array( $disallowed_subjects_regex_dictionary ) ? $disallowed_subjects_regex_dictionary : $this->disallowed_subjects_regex_dictionary;
 
+		$disallowed_subjects_regex_dictionary = array_filter( $disallowed_subjects_regex_dictionary, 'is_string' );
+
 		return $disallowed_subjects_regex_dictionary;
 	}
 
@@ -114,7 +120,24 @@ class Settings implements Settings_Interface, Logger_Settings_Interface {
 	 */
 	public function get_log_level(): string {
 
-		return get_option( self::LOG_LEVEL, self::DEFAULT_LOG_LEVEL );
+		$saved_log_level = get_option( self::LOG_LEVEL, self::DEFAULT_LOG_LEVEL );
+
+		if ( in_array(
+			$saved_log_level,
+			array(
+				LogLevel::DEBUG,
+				LogLevel::INFO,
+				LogLevel::NOTICE,
+				LogLevel::WARNING,
+				LogLevel::ERROR,
+				'none',
+			),
+			true
+		) ) {
+			return $saved_log_level;
+		}
+
+		return self::DEFAULT_LOG_LEVEL;
 	}
 
 	/**
@@ -163,18 +186,26 @@ class Settings implements Settings_Interface, Logger_Settings_Interface {
 	 * The plugin basename is used by the logger to add the plugins page action link.
 	 * (and maybe for PHP errors)
 	 *
-	 * @return string
+	 * @return non-empty-string
 	 * @see Logger
 	 */
 	public function get_plugin_basename(): string {
-		return defined( 'BH_WP_AUTOLOGIN_URLS_BASENAME' ) ? BH_WP_AUTOLOGIN_URLS_BASENAME : 'bh-wp-autologin-urls/bh-wp-autologin-urls.php';
+		$default_plugin_basename = 'bh-wp-autologin-urls/bh-wp-autologin-urls.php';
+		$plugin_basename         = defined( 'BH_WP_AUTOLOGIN_URLS_BASENAME' )
+			? constant( 'BH_WP_AUTOLOGIN_URLS_BASENAME' )
+			: $default_plugin_basename;
+		return is_string( $plugin_basename ) && '' !== $plugin_basename ? $plugin_basename : $default_plugin_basename;
 	}
 
 	/**
 	 * Return the API key to query the Klaviyo API for user details, if entered.
 	 */
 	public function get_klaviyo_private_api_key(): ?string {
-		return get_option( 'bh_wp_autologin_urls_klaviyo_private_key', null );
+		$saved_klaviyo_key = get_option( 'bh_wp_autologin_urls_klaviyo_private_key', null );
+		if ( is_string( $saved_klaviyo_key ) && '' !== $saved_klaviyo_key ) {
+			return $saved_klaviyo_key;
+		}
+		return null;
 	}
 
 	/**
