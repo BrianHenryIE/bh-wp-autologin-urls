@@ -12,7 +12,6 @@
  * Description:       Log in users via emails sent from WordPress.
  * Version:           2.7.1
  * Requires at least: 6.8
- * Tested up to:      7.1
  * Requires PHP:      8.1
  * Author:            BrianHenryIE
  * Author URI:        https://BrianHenry.ie

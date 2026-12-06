@@ -6,6 +6,7 @@
 * Update bh-wp-logger to 0.6.0
 * Dev: `development-plugin`, mounted by wp-env only, with REST endpoints to write to and empty the plugin's log when arranging E2E tests
 * Dev: Playwright test for the logs page
+* Dev: "Tested up to" is declared in `README.txt` only, as Plugin Check now requires
 
 ### 2.7.0 October 2026
 

@@ -24,6 +24,11 @@ use Closure;
 use Throwable;
 use WP_Hook;
 
+// Only declares functions, but nothing here is of use outside WordPress.
+if ( ! defined( 'ABSPATH' ) ) {
+	return;
+}
+
 /**
  * Wrap WordPress's `add_action()` so the callback's exceptions are caught.
  *
