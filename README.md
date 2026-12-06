@@ -198,6 +198,7 @@ EXAMPLES
 
 * https://github.com/danielbachhuber/one-time-login
 * https://github.com/aaemnnosttv/wp-cli-login-command
+* https://github.com/strangerstudios/pmpro-magic-login/
 
 ## Licence
 
