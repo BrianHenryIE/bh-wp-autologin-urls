@@ -5,7 +5,7 @@
     "WP_MEMORY_LIMIT": "512M",
     "WP_MAX_MEMORY_LIMIT": "512M"
   },
-  "core": "WordPress/WordPress#7.0.2",
+  "core": "WordPress/WordPress#7.2-branch",
   "lifecycleScripts": {
     "afterStart": "bash 'tests/_wp-env/initialize-external.sh'"
   },

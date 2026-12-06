@@ -4,9 +4,11 @@
 * Fix: every hook is registered through `add_action()` / `add_filter()` wrappers (`src/wp-includes/functions-hooks.php`) which catch and log what the callback throws; a failing filter passes its value on unfiltered. Outside production the exception is rethrown after logging
 * Fix: fatal error with bh-wp-logger 0.6.0, which requires `get_plugin_slug_underscored()` of its settings – added to `Settings`
 * Update bh-wp-logger to 0.6.0
+* Tested up to WordPress 7.2
 * Dev: `development-plugin`, mounted by wp-env only, with REST endpoints to write to and empty the plugin's log when arranging E2E tests
 * Dev: Playwright test for the logs page
 * Dev: "Tested up to" is declared in `README.txt` only, as Plugin Check now requires
+* Dev: E2E tests run on WordPress 7.2 (`7.2-branch`), and CI runs on PHP 8.6
 
 ### 2.7.0 October 2026
 
