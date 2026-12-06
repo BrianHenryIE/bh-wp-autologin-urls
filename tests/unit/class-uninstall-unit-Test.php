@@ -85,6 +85,7 @@ class Uninstall_Unit_Test extends \BrianHenryIE\WP_Autologin_URLs\Unit_Testcase 
 
 		$wpdb->shouldReceive( 'prepare' )
 			->once()
+			->with( 'DELETE FROM %i WHERE option_name LIKE %s OR option_name LIKE %s', 'wp_options', \Mockery::type( 'string' ), \Mockery::type( 'string' ) )
 			->andReturn( $delete_transients_sql );
 
 		$wpdb->shouldReceive( 'esc_like' )
@@ -101,6 +102,10 @@ class Uninstall_Unit_Test extends \BrianHenryIE\WP_Autologin_URLs\Unit_Testcase 
 		);
 
 		$drop_table_sql = 'DROP TABLE IF EXISTS wp_autologin_urls';
+		$wpdb->shouldReceive( 'prepare' )
+			->once()
+			->with( 'DROP TABLE IF EXISTS %i', 'wp_autologin_urls' )
+			->andReturn( $drop_table_sql );
 		$wpdb->shouldReceive( 'query' )
 			->once()
 			->with( $drop_table_sql );

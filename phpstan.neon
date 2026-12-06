@@ -36,6 +36,8 @@ parameters:
         - '/Function add_autologin_to_url\(\) has parameter \$user with no type(hint)? specified\./'
         # The Klaviyo SDK isn't strongly typed.
         - '/Access to an undefined property BrianHenryIE\\WP_Autologin_URLs\\Klaviyo\\Client::\$Profiles\./'
+        # wpdb::prepare returns string|null but really, it's never going to return null
+        - '#Parameter \#1 \$query of method wpdb::query\(\) expects string, string\|null given\.#'
 
         # Tests are analysed so genuine mistakes (typos, missing classes, wrong argument counts)
         # are caught, but the identifiers below are inherent to how the test doubles work and
