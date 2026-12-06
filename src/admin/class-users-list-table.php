@@ -13,6 +13,7 @@ use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerAwareTrait;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerInterface;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\NullLogger;
 use WP_User;
+use function BrianHenryIE\WP_Autologin_URLs\add_action;
 
 /**
  * Hooks into WP_User_List_Table to add the link; handles sending the link on the page load.

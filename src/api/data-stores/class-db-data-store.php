@@ -21,6 +21,8 @@ use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerInterface;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerAwareTrait;
 use wpdb;
 
+use function BrianHenryIE\WP_Autologin_URLs\add_action;
+
 /**
  * Creates a custom database table via standard $wpdb functions to store and retrieve the autologin codes.
  *

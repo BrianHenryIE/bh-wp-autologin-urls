@@ -130,12 +130,23 @@ class Settings implements Settings_Interface, Logger_Settings_Interface {
 	}
 
 	/**
+	 * The plugin slug with underscores, which the logger uses in `wp_options` names and HTML ids.
+	 *
+	 * Required by `Logger_Settings_Interface` since bh-wp-logger 0.6.0.
+	 *
+	 * @used-by Logger
+	 */
+	public function get_plugin_slug_underscored(): string {
+		return 'bh_wp_autologin_urls';
+	}
+
+	/**
 	 * The plugin version, used for asset caching.
 	 */
 	public function get_plugin_version(): string {
 		return defined( 'BH_WP_AUTOLOGIN_URLS_VERSION' )
 			? constant( 'BH_WP_AUTOLOGIN_URLS_VERSION' )
-			: '2.7.0';
+			: '2.7.1';
 	}
 
 	/**

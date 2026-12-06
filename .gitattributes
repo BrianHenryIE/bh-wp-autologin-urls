@@ -14,6 +14,7 @@
 /.wp-env.json           export-ignore
 /bin                    export-ignore
 /codeception.dist.yml   export-ignore
+/development-plugin     export-ignore
 /composer.json          export-ignore
 /composer.lock          export-ignore
 /composeranswer.json    export-ignore

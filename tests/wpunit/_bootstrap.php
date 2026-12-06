@@ -27,3 +27,6 @@ if ( class_exists( \MailPoet\DI\ContainerWrapper::class ) ) {
 	}
 	unset( $mailpoet_wp_segment, $mailpoet_synchronize_user_hook_name );
 }
+
+// Functions are not autoloaded, and this suite does not load the plugin's main file.
+require_once dirname( __DIR__, 2 ) . '/src/wp-includes/functions-hooks.php';

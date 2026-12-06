@@ -34,7 +34,9 @@ class Never_Fatal_WPUnit_Test extends \BrianHenryIE\WP_Autologin_URLs\WPUnit_Tes
 	 * `$wpdb->insert()` / `$wpdb->get_row()` exactly as a real database failure would.
 	 */
 	protected function make_the_database_fail(): void {
-		add_filter(
+		// WordPress's `add_filter()`: this file is in the plugin's namespace, where the unqualified name is the
+		// plugin's catching wrapper, which would log the simulated failure – querying the database again, forever.
+		\add_filter(
 			'query',
 			function ( $query ) {
 				if ( str_contains( $query, 'autologin_urls' ) ) {
@@ -161,7 +163,7 @@ class Never_Fatal_WPUnit_Test extends \BrianHenryIE\WP_Autologin_URLs\WPUnit_Tes
 		$this->make_the_database_fail();
 
 		$mail_sent = false;
-		add_filter(
+		\add_filter(
 			'pre_wp_mail',
 			function ( $short_circuit ) use ( &$mail_sent ) {
 				$mail_sent = true;

@@ -11,6 +11,7 @@ namespace BrianHenryIE\WP_Autologin_URLs\WooCommerce;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerAwareTrait;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerInterface;
 use WC_Order;
+use function BrianHenryIE\WP_Autologin_URLs\add_action;
 
 /**
  * Uses WC()->customer (the global WC_Customer object) methods to set the values.

@@ -5,7 +5,7 @@ Tags: magic-link, email, login, newsletter, wp_mail
 Requires at least: 6.8
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 2.7.0
+Stable tag: 2.7.1
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -37,6 +37,11 @@ An API is available for developers to use autologin codes elsewhere in WordPress
 2. The settings interface.
 
 == Changelog ==
+
+= 2.7.1 =
+
+* Fix: the logs page did not display – fatal error printing the log table
+* Fix: an exception thrown in any of the plugin's hooked functions is caught and logged, rather than breaking the page
 
 = 2.7.0 =
 
