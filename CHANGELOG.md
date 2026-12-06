@@ -9,6 +9,7 @@
 * Dev: Playwright test for the logs page
 * Dev: "Tested up to" is declared in `README.txt` only, as Plugin Check now requires
 * Dev: E2E tests run on WordPress 7.2 (`7.2-branch`), and CI runs on PHP 8.6
+* Dev: fix flaky newsletter E2E tests on WebKit – the "Send now" form submission could be cancelled by the next navigation, leaving the newsletter a draft
 
 ### 2.7.0 October 2026
 
