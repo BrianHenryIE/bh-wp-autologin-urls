@@ -37,7 +37,8 @@
       "composer/installers": true,
       "dealerdirect/phpcodesniffer-composer-installer": true,
       "phpstan/extension-installer": true,
-      "roots/wordpress-core-installer": true
+      "roots/wordpress-core-installer": true,
+      "cweagans/composer-patches": true
     },
     "platform": {
       "php": "8.1"
@@ -45,8 +46,14 @@
     "process-timeout": 0,
     "sort-packages": true
   },
-  "repositories": {
-    "brianhenryie/strauss": {
+  "repositories": [
+    {
+      "name": "tdrayson/wp-wireframe",
+      "type": "git",
+      "url": "https://github.com/tdrayson/wp-wireframe"
+    },
+    {
+      "name": "brianhenryie/strauss",
       "type": "package",
       "package": {
         "name": "brianhenryie/strauss",
@@ -58,32 +65,30 @@
         "installation-source": "dist",
         "bin": "bin/strauss"
       },
-      "only": [
-        "brianhenryie/strauss"
-      ]
+      "only": ["brianhenryie/strauss"]
     },
-    "outlandishideas/wpackagist": {
+    {
+      "name": "outlandishideas/wpackagist",
       "type": "composer",
       "url": "https://wpackagist.org",
-      "only": [
-        "wpackagist-plugin/*",
-        "wpackagist-theme/*"
-      ]
+      "only": ["wpackagist-plugin/*", "wpackagist-theme/*"]
     },
-    "brianhenryie/bh-wp-rate-limiter": {
+    {
+      "name": "brianhenryie/bh-wp-rate-limiter",
       "type": "git",
       "url": "https://github.com/brianhenryie/bh-wp-rate-limiter.git",
-      "only": [
-        "brianhenryie/bh-wp-rate-limiter"
-      ]
+      "only": ["brianhenryie/bh-wp-rate-limiter"]
     }
-  },
+  ],
   "require": {
     "php": ">=8.1",
     "ext-json": "*",
     "brianhenryie/bh-wp-logger": ">=0.5.0",
     "brianhenryie/bh-wp-rate-limiter": "dev-master",
-    "klaviyo/sdk": "^1.0"
+    "cweagans/composer-patches": "^2.0",
+    "klaviyo/sdk": "^1.0",
+    "magewirephp/validation": "^1.0",
+    "tdrayson/wp-wireframe": "dev-main#5c65e1a56e1d4cedce8283f6b5ac56619fcca2a2"
   },
   "require-dev": {
     "ext-dom": "*",
@@ -141,6 +146,11 @@
         ]
       },
       "include_root_autoload": true
+    },
+    "patches": {
+      "tdrayson/wp-wireframe": {
+        "Add individual_options storage (tdrayson/wp-wireframe#40)": "https://github.com/tdrayson/wp-wireframe/pull/40.patch"
+      }
     }
   },
   "scripts": {
