@@ -17,31 +17,72 @@ test.describe( 'The Newsletter Plugin tests', () => {
   // }
 
   /**
-   * Click a button which submits a form, and wait for the page the POST returns.
+   * Click a button which submits a form, and wait for the server's response to that POST.
    *
    * `click()` resolves as soon as the click is dispatched. When the next step is a `page.goto()`, it
    * can abort the form's POST while it is still in flight, so the subscriber is never saved or the
    * newsletter never queued – seen on WebKit as an email which never arrives.
+   *
+   * Waiting for "a navigation" is not enough: several of The Newsletter Plugin's forms answer with
+   * a small page which redirects in JavaScript (`NewsletterControls::js_redirect()`), so a
+   * navigation from the previous step can still be in flight and be the one which is caught. Only
+   * the POST's own response shows the server has handled the form.
+   *
+   * @param finalUrl When the form's response redirects in JavaScript, the page it ends up on.
    */
-  async function clickAndWaitForNavigation(page: Page, locator: Locator) {
+  async function clickAndWaitForPost(page: Page, locator: Locator, finalUrl?: RegExp) {
+    await markDocumentStale(page);
     await Promise.all([
-      page.waitForNavigation({waitUntil: 'domcontentloaded'}),
+      waitForFormPostResponse(page),
       locator.click(),
     ]);
+    await waitForNewDocument(page);
+    if (finalUrl) {
+      await page.waitForURL(finalUrl, {waitUntil: 'domcontentloaded'});
+    } else {
+      await page.waitForLoadState('domcontentloaded');
+    }
+  }
+
+  /**
+   * Flag the current document, so `waitForNewDocument()` can tell when it has been replaced.
+   */
+  async function markDocumentStale(page: Page) {
+    await page.evaluate(() => { (window as any).e2eStaleDocument = true; });
+  }
+
+  /**
+   * Wait until the document flagged by `markDocumentStale()` has been replaced by the next one.
+   *
+   * The POST's response arrives before the browser swaps documents. `waitForLoadState()` in that
+   * gap is answered by the old, already loaded, document, and a `page.goto()` then collides with
+   * the pending navigation – "interrupted by another navigation" on WebKit.
+   */
+  async function waitForNewDocument(page: Page) {
+    await page.waitForFunction(() => !(window as any).e2eStaleDocument);
+  }
+
+  /**
+   * The response to a form submitted as a page navigation, i.e. not an AJAX or heartbeat POST.
+   */
+  function waitForFormPostResponse(page: Page) {
+    return page.waitForResponse(response => {
+      const request = response.request();
+      return request.method() === 'POST' && request.isNavigationRequest();
+    });
   }
 
   async function addNewsletterSubscriber(page: Page, email: string, firstName: string, lastName: string) {
     await page.goto('/wp-admin/admin.php?page=newsletter_users_new', {waitUntil: 'domcontentloaded'});
 
     await page.getByPlaceholder('Valid email address').fill(email );
-    await page.waitForTimeout(50);
-    await page.getByRole('button', {name: '»'}).click();
+    // Creates the subscriber, then redirects in JavaScript to its edit page.
+    await clickAndWaitForPost(page, page.getByRole('button', {name: '»'}), /page=newsletter_users_edit/);
 
     await page.locator('#options-name').fill(firstName);
     await page.locator('#options-surname').fill(lastName);
 
-    await page.waitForTimeout(100);
-    await clickAndWaitForNavigation(page, page.getByRole('button', {name: ' Save'}));
+    await clickAndWaitForPost(page, page.getByRole('button', {name: ' Save'}));
   }
 
   /**
@@ -54,7 +95,8 @@ test.describe( 'The Newsletter Plugin tests', () => {
   async function createRawHtmlNewsletter(page: Page) {
     await page.goto('/wp-admin/admin.php?page=newsletter_emails_index', {waitUntil: 'domcontentloaded'});
     await page.getByRole('link', {name: 'Add new (raw HTML)'}).click();
-    await page.waitForLoadState('domcontentloaded');
+    // Creates the draft, then redirects in JavaScript to its editor.
+    await page.waitForURL(/page=newsletter_emails_editorhtml&id=\d+/, {waitUntil: 'domcontentloaded'});
 
     // `#options-message` is hidden behind a CodeMirror instance, which the plugin exposes as the
     // global `templateEditor` and which syncs itself back to the textarea when the form submits.
@@ -64,8 +106,26 @@ test.describe( 'The Newsletter Plugin tests', () => {
       doc.setValue(doc.getValue().replace('<body>', '<body><a href="/">A link</a>'));
     });
 
-    await page.getByRole('button', {name: 'Next »'}).click();
-    await page.waitForLoadState('domcontentloaded');
+    // Saves the draft, then redirects in JavaScript to the send screen.
+    await clickAndWaitForPost(page, page.getByRole('button', {name: 'Next »'}), /page=newsletter_emails_edit&id=\d+/);
+  }
+
+  /**
+   * Click "Send now" on the newsletter's send screen, accept its "Start real delivery?" dialog, and
+   * check the newsletter left the draft state.
+   *
+   * When this POST was lost the newsletter stayed a draft, nothing was ever queued, and the test
+   * only failed minutes later waiting for an email. The button is only printed for a draft, so it
+   * is gone from the page the POST returns once the newsletter is sending or sent.
+   */
+  async function sendNewsletterNow(page: Page) {
+    const sendNowButton = page.getByRole('button', {name: 'Send now'});
+    await expect(sendNowButton).toBeVisible();
+
+    page.once('dialog', dialog => dialog.accept());
+    await clickAndWaitForPost(page, sendNowButton);
+
+    await expect(sendNowButton, 'The newsletter should no longer be a draft').toHaveCount(0);
   }
 
   /**
@@ -84,14 +144,17 @@ test.describe( 'The Newsletter Plugin tests', () => {
     let newsletterSystemSchedulerUrl= "/wp-admin/admin.php?page=newsletter_system_scheduler";
     await page.goto(newsletterSystemSchedulerUrl, {waitUntil: 'domcontentloaded'});
 
+    await markDocumentStale(page);
     await Promise.all([
-      page.waitForNavigation({waitUntil: 'domcontentloaded'}),
+      waitForFormPostResponse(page),
       page.evaluate(() => {
         const form = document.getElementById('tnp-body').querySelector('form');
         form.elements["act"].value='trigger';
         form.submit();
       }),
     ]);
+    await waitForNewDocument(page);
+    await page.waitForLoadState('domcontentloaded');
   }
 
   /**
@@ -127,13 +190,7 @@ test.describe( 'The Newsletter Plugin tests', () => {
 
     await createRawHtmlNewsletter(page);
 
-    // Click "send now"
-    page.once('dialog', dialog => {
-      console.log(`Dialog message: ${dialog.message()}`);
-      // Click OK.
-      dialog.accept();
-    });
-    await clickAndWaitForNavigation(page, page.getByRole('button', {name: 'Send now'}));
+    await sendNewsletterNow(page);
 
     await waitForNewsletterSendComplete(page, email);
 
@@ -173,13 +230,7 @@ test.describe( 'The Newsletter Plugin tests', () => {
 
     await createRawHtmlNewsletter(page);
 
-    // Click "send now"
-    page.once('dialog', dialog => {
-      console.log(`Dialog message: ${dialog.message()}`);
-      // Click OK.
-      dialog.accept();
-    });
-    await clickAndWaitForNavigation(page, page.getByRole('button', {name: 'Send now'}));
+    await sendNewsletterNow(page);
 
     await waitForNewsletterSendComplete(page, email);
 
