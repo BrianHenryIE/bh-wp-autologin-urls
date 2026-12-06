@@ -38,11 +38,13 @@ use BrianHenryIE\WP_Autologin_URLs\Settings_Interface;
  * phpcs:disable WordPress.DB.DirectDatabaseQuery.NoCaching
  */
 function bh_wp_autologin_urls_clear_transients(): void {
+	/** @var wpdb $wpdb */
 	global $wpdb;
 
 	$wpdb->query(
 		$wpdb->prepare(
-			"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+			'DELETE FROM %i WHERE option_name LIKE %s OR option_name LIKE %s',
+			$wpdb->options,
 			$wpdb->esc_like( '_transient_bh_autologin_bh_autologin_%' ),
 			$wpdb->esc_like( '_transient_timeout_bh_autologin_%' )
 		)
@@ -72,10 +74,14 @@ bh_wp_autologin_urls_delete_settings();
  * phpcs:disable WordPress.DB.DirectDatabaseQuery.SchemaChange
  */
 function bh_wp_autologin_urls_drop_table(): void {
+	/** @var wpdb $wpdb */
 	global $wpdb;
 
 	$wpdb->query(
-		"DROP TABLE IF EXISTS {$wpdb->prefix}autologin_urls"
+		$wpdb->prepare(
+			'DROP TABLE IF EXISTS %i',
+			$wpdb->prefix . 'autologin_urls'
+		)
 	);
 }
 bh_wp_autologin_urls_drop_table();

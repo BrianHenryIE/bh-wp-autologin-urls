@@ -195,7 +195,11 @@ class DB_Data_Store implements Data_Store_Interface {
 		 * phpcs:disable WordPress.DB.DirectDatabaseQuery.NoCaching
 		 */
 		$result = $wpdb->get_row(
-			$wpdb->prepare( 'SELECT expires_at, userhash FROM ' . $wpdb->prefix . 'autologin_urls WHERE hash = %s', $key )
+			$wpdb->prepare(
+				'SELECT expires_at, userhash FROM %i WHERE hash = %s',
+				$wpdb->prefix . 'autologin_urls',
+				$key
+			)
 		);
 
 		// Capture before logging: the logger writes to the database, and the successful query
@@ -253,7 +257,13 @@ class DB_Data_Store implements Data_Store_Interface {
 
 		/** @var wpdb $wpdb */
 		global $wpdb;
-		$result = $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . $wpdb->prefix . 'autologin_urls WHERE expires_at < %s', $mysql_formatted_date ) );
+		$result = $wpdb->query(
+			$wpdb->prepare(
+				'DELETE FROM %i WHERE expires_at < %s',
+				$wpdb->prefix . 'autologin_urls',
+				$mysql_formatted_date
+			)
+		);
 
 		// Capture before logging: the logger writes to the database, and the successful query
 		// resets `$wpdb->last_error`, so re-reading it here would give an empty string.
