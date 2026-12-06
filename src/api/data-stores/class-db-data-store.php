@@ -19,6 +19,7 @@ use DateTimeZone;
 use Exception;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerInterface;
 use BrianHenryIE\WP_Autologin_URLs\Psr\Log\LoggerAwareTrait;
+use Throwable;
 use wpdb;
 
 use function BrianHenryIE\WP_Autologin_URLs\add_action;
@@ -223,7 +224,28 @@ class DB_Data_Store implements Data_Store_Interface {
 			);
 		}
 
-		$expires_at = new DateTimeImmutable( $result->expires_at, new DateTimeZone( 'UTC' ) );
+		if ( ! is_string( $result->expires_at ) || '' === $result->expires_at ) {
+			$this->logger->warning(
+				'Invalid expires at return from database {expires_at}',
+				array(
+					'expires_at' => $result->expires_at,
+				)
+			);
+			return null;
+		}
+
+		try {
+			$expires_at = new DateTimeImmutable( $result->expires_at, new DateTimeZone( 'UTC' ) );
+		} catch ( Throwable $e ) {
+			$this->logger->warning(
+				'Invalid expires at return from database {expires_at}',
+				array(
+					'expires_at' => $result->expires_at,
+					'exception'  => $e,
+				)
+			);
+			return null;
+		}
 
 		$now = new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) );
 
@@ -239,7 +261,7 @@ class DB_Data_Store implements Data_Store_Interface {
 			return null;
 		}
 
-		return $result->userhash;
+		return is_string( $result->userhash ) ? $result->userhash : null;
 	}
 
 	/**

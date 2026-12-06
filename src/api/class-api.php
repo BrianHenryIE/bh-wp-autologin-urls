@@ -370,10 +370,10 @@ class API implements API_Interface {
 	 */
 	protected function get_rate_limiter(): Rate_Limiter {
 
-		/** @var Rate_Limiter $rate_limiter */
-		static $rate_limiter;
+		/** @var ?Rate_Limiter $rate_limiter */
+		static $rate_limiter = null;
 
-		if ( empty( $rate_limiter ) ) {
+		if ( ! $rate_limiter ) {
 			$rate = Rate::custom( Login::MAX_BAD_LOGIN_ATTEMPTS, Login::MAX_BAD_LOGIN_PERIOD_SECONDS );
 
 			$rate_limiter = new Rate_Limiter( $rate, 'bh-wp-autologin-urls' );
@@ -509,7 +509,8 @@ class API implements API_Interface {
 
 		$ip_address = $this->get_ip_address();
 
-		$user_agent = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
+		$user_agent = isset( $_SERVER['HTTP_USER_AGENT'] ) && is_string( $_SERVER['HTTP_USER_AGENT'] )
+			? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
 		$browser    = $this->get_browser_from_user_agent( $user_agent );
 
 		$location = null;
