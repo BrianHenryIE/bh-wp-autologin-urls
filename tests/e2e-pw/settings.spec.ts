@@ -297,8 +297,8 @@ test.describe('Settings page', () => {
         await expect(page.getByRole('heading', {name: 'Actions and Filters'})).toBeVisible();
 
         for (const filterName of [
-            'autologin_urls_for_users',
-            'autologin_urls_disallowed_subject_regexes',
+            'bh_wp_autologin_urls_for_users',
+            'bh_wp_autologin_urls_disallowed_subject_regexes',
             'bh_wp_autologin_urls_get_wp_user',
             'bh_wp_autologin_urls_should_delete_code_after_use',
             'bh_wp_autologin_urls_send_magic_link_email',
@@ -310,7 +310,7 @@ test.describe('Settings page', () => {
 
         // The advice on excluding emails by subject names the filter to use.
         await expect(page.locator('p', {hasText: 'To exclude emails with particular subjects'}))
-            .toContainText('autologin_urls_disallowed_subject_regexes');
+            .toContainText('bh_wp_autologin_urls_disallowed_subject_regexes');
     });
 
     test('lists the plugin\'s WP-CLI commands', async ({page}) => {

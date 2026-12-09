@@ -3,6 +3,7 @@
 * The settings page (Settings › Autologin URLs) is rebuilt with [WP Wireframe](https://github.com/tdrayson/wp-wireframe) and saves over REST. Every setting is saved to the same `wp_options` row, with the same values, as before
 * The on/off settings are radio buttons; the logs link is a button in the page's header
 * The settings page lists the plugin's filters and WP-CLI commands
+* Deprecated: the `autologin_urls_for_users` and `autologin_urls_disallowed_subject_regexes` filters are renamed `bh_wp_autologin_urls_for_users` and `bh_wp_autologin_urls_disallowed_subject_regexes`. The old names still work, with a deprecation notice and a warning in the plugin's log
 * Breaking: removed `templates/admin/settings-page.php` and the `bh_wp_autologin_urls_admin_settings_page_template` filter – the settings page can no longer be replaced with a template. A site still hooked to the filter gets a deprecation notice, and a warning in the plugin's log, when the settings page is opened
 * Breaking: the settings are no longer registered with WordPress's Settings API (`register_setting()`), and the `Admin\Settings_Fields` classes are removed
 * Dev: Playwright tests for the settings page, asserting over REST on the raw `wp_options` rows

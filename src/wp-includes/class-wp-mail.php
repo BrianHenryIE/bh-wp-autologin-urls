@@ -123,9 +123,17 @@ class WP_Mail {
 			$should_add_autologin = false;
 		}
 
+		$should_add_autologin = $this->apply_renamed_filter(
+			'autologin_urls_for_users',
+			'bh_wp_autologin_urls_for_users',
+			array( $should_add_autologin, $user, $wp_mail_args )
+		);
+
 		/**
 		 * To override for all users use:
-		 * `add_filter( 'autologin_urls_for_users', '__return_true' );`
+		 * `add_filter( 'bh_wp_autologin_urls_for_users', '__return_true' );`
+		 *
+		 * Until 3.0.0 this was `autologin_urls_for_users`, which still works, but is deprecated.
 		 *
 		 * @see https://codex.wordpress.org/Function_Reference/_return_true
 		 * @see https://codex.wordpress.org/Function_Reference/_return_false
@@ -134,19 +142,27 @@ class WP_Mail {
 		 * @param \WP_User  $user The WordPress user the email is being sent to.
 		 * @param array    $wp_mail_args The array of values wp_mail() functions uses: subject, message etc.
 		 */
-		$should_add_autologin = apply_filters( 'autologin_urls_for_users', $should_add_autologin, $user, $wp_mail_args );
+		$should_add_autologin = apply_filters( 'bh_wp_autologin_urls_for_users', $should_add_autologin, $user, $wp_mail_args );
 
 		$disallowed_subjects_regex_array = $this->settings->get_disallowed_subjects_regex_array();
 
+		$disallowed_subjects_regex_array = $this->apply_renamed_filter(
+			'autologin_urls_disallowed_subject_regexes',
+			'bh_wp_autologin_urls_disallowed_subject_regexes',
+			array( $disallowed_subjects_regex_array, $user, $wp_mail_args )
+		);
+
 		/**
 		 * To add or remove regex filters for message subjects:
-		 * `add_filter( 'autologin_urls_disallowed_subject_regexes', 'my_function', 10, 3 )`
+		 * `add_filter( 'bh_wp_autologin_urls_disallowed_subject_regexes', 'my_function', 10, 3 )`
+		 *
+		 * Until 3.0.0 this was `autologin_urls_disallowed_subject_regexes`, which still works, but is deprecated.
 		 *
 		 * @param array<string> $disallowed_subjects_regex_array
 		 * @param \WP_User  $user The WordPress user the email is being sent to.
 		 * @param array    $wp_mail_args The array of values wp_mail() functions uses: subject, message etc.
 		 */
-		$disallowed_subjects_regex_array = apply_filters( 'autologin_urls_disallowed_subject_regexes', $disallowed_subjects_regex_array, $user, $wp_mail_args );
+		$disallowed_subjects_regex_array = apply_filters( 'bh_wp_autologin_urls_disallowed_subject_regexes', $disallowed_subjects_regex_array, $user, $wp_mail_args );
 
 		$disallowed_subjects_regex_array = array_filter( $disallowed_subjects_regex_array, 'is_string' );
 
@@ -187,5 +203,38 @@ class WP_Mail {
 		$wp_mail_args['message'] = $this->api->add_autologin_to_message( $wp_mail_args['message'], $user, null );
 
 		return $wp_mail_args;
+	}
+
+	/**
+	 * Apply a filter under the name it had before it was renamed, for sites still hooked to it.
+	 *
+	 * When something is hooked to the old name, a warning is logged and WordPress's own deprecation
+	 * notice is triggered. The caller then applies the filter under its new name.
+	 *
+	 * @template T
+	 *
+	 * @param non-empty-string             $deprecated_name The filter's old name.
+	 * @param non-empty-string             $name            The filter's new name.
+	 * @param array{0: T}&array<int,mixed> $args            The value to filter, then the filter's other arguments.
+	 *
+	 * @return T|mixed The filtered value; the unfiltered value when nothing is hooked to the old name.
+	 */
+	protected function apply_renamed_filter( string $deprecated_name, string $name, array $args ) {
+
+		if ( ! has_filter( $deprecated_name ) ) {
+			return $args[0];
+		}
+
+		$this->logger->warning(
+			'The {deprecated_filter} filter is deprecated since {version}. Use {filter} instead.',
+			array(
+				'deprecated_filter' => $deprecated_name,
+				'version'           => '3.0.0',
+				'filter'            => $name,
+			)
+		);
+
+		// phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores, WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound
+		return apply_filters_deprecated( $deprecated_name, $args, '3.0.0', $name );
 	}
 }
