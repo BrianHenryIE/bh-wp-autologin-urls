@@ -37,6 +37,14 @@ wp plugin activate --all
 echo "Deactivating wp-super-cache because its caching breaks assertions."
 wp plugin deactivate wp-super-cache
 
+# Query Monitor reports each PHP error in a response header. On a new PHP version the other plugins'
+# deprecation notices push REST responses past Node's 16 KB header limit, and Playwright's requests
+# fail with "Parse Error: Header overflow". It stays active locally, where it is useful for browsing.
+if [ "$MODE" = "ci" ]; then
+  echo "Deactivating query-monitor in CI because its PHP error headers can overflow REST responses."
+  wp plugin deactivate query-monitor
+fi
+
 echo "Set up pretty permalinks for REST API."
 wp rewrite structure /%year%/%monthnum%/%postname%/ --hard;
 
