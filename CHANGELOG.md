@@ -1,5 +1,12 @@
-### 2.7.1 December 2026
+### 3.0.0 December 2026
 
+* The settings page (Settings › Autologin URLs) is rebuilt with [WP Wireframe](https://github.com/tdrayson/wp-wireframe) and saves over REST. Every setting is saved to the same `wp_options` row, with the same values, as before
+* The on/off settings are radio buttons; the logs link is a button in the page's header
+* The settings page lists the plugin's filters and WP-CLI commands
+* Breaking: removed `templates/admin/settings-page.php` and the `bh_wp_autologin_urls_admin_settings_page_template` filter – the settings page can no longer be replaced with a template. A site still hooked to the filter gets a deprecation notice, and a warning in the plugin's log, when the settings page is opened
+* Breaking: the settings are no longer registered with WordPress's Settings API (`register_setting()`), and the `Admin\Settings_Fields` classes are removed
+* Dev: Playwright tests for the settings page, asserting over REST on the raw `wp_options` rows
+* Dev: `development-plugin` REST endpoint to read and write the plugin's raw `wp_options` rows; fixed its fatal error when the log level is "none"
 * Fix: the logs page did not display – bh-wp-logger 0.4.0 added `$plugin_slug` as the second argument of its `{$plugin_slug}_bh_wp_logger_column` filter, a fatal `TypeError` in `Klaviyo_Logs::link_to_klaviyo_profile_search()` whenever there was a log entry to print
 * Fix: every hook is registered through `add_action()` / `add_filter()` wrappers (`src/wp-includes/functions-hooks.php`) which catch and log what the callback throws; a failing filter passes its value on unfiltered. Outside production the exception is rethrown after logging
 * Fix: fatal error with bh-wp-logger 0.6.0, which requires `get_plugin_slug_underscored()` of its settings – added to `Settings`
