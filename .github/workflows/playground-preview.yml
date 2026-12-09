@@ -80,10 +80,18 @@ jobs:
         if: ${{ steps.pr.outputs.found == 'true' }}
         run: |
           jq '
-            .repositories |= with_entries(
-              if .value.type == "path"
-              then .value = { "type": "vcs", "url": ("https://github.com/" + .key) }
-              else . end
+            .repositories |= (
+              if type == "array"
+              then map(
+                if .type == "path"
+                then { "name": .name, "type": "vcs", "url": ("https://github.com/" + .name) }
+                else . end
+              )
+              else with_entries(
+                if .value.type == "path"
+                then .value = { "type": "vcs", "url": ("https://github.com/" + .key) }
+                else . end
+              ) end
             )
           ' composer.json > composer.json.tmp
           mv composer.json.tmp composer.json
