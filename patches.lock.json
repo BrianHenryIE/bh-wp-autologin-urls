@@ -1,11 +1,11 @@
 {
-    "_hash": "63b71128d8f0a70f9de2f65d33c24989fcae713502988da7656f90627165a3cb",
+    "_hash": "407bac2c2939d03a275be49a38fc20edd5df006deea88783483b6ed58af92fe9",
     "patches": {
         "tdrayson/wp-wireframe": [
             {
                 "package": "tdrayson/wp-wireframe",
                 "description": "Add individual_options storage (tdrayson/wp-wireframe#40)",
-                "url": "https://github.com/tdrayson/wp-wireframe/pull/40.patch",
+                "url": "patches/tdrayson-wp-wireframe-pr-40.patch",
                 "sha256": "f88f49e9b0e33a653c12b2c07b52b3b58eb6fcab3a0a8853e1ccb6b3aed18008",
                 "depth": 1,
                 "extra": {

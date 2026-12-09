@@ -1,0 +1,4231 @@
+From 8b5bb46bc6baac30faeb2b403d1fd9345e29664c Mon Sep 17 00:00:00 2001
+From: Brian Henry <BrianHenryIE@gmail.com>
+Date: Wed, 5 Aug 2026 21:28:01 -0700
+Subject: [PATCH 1/9] Add `individual_options` config
+
+by Claude
+---
+ .../docs/configuration/config-structure.mdx   |   2 +
+ .../individual-option-storage.mdx             |  40 +++
+ examples/field-reference/config/settings.php  |  21 +-
+ examples/quickchat/quickchat.php              |  20 +-
+ src/Framework/ConfigLoader.php                |  20 +-
+ src/Rest/SettingsController.php               |  10 +-
+ src/Settings.php                              | 234 +++++++++++++++++-
+ 7 files changed, 309 insertions(+), 38 deletions(-)
+ create mode 100644 docs/src/content/docs/configuration/individual-option-storage.mdx
+
+diff --git a/docs/src/content/docs/configuration/config-structure.mdx b/docs/src/content/docs/configuration/config-structure.mdx
+index e8b51c1..def518f 100644
+--- a/docs/src/content/docs/configuration/config-structure.mdx
++++ b/docs/src/content/docs/configuration/config-structure.mdx
+@@ -16,6 +16,7 @@ return [
+     'title'    => 'Page Title',              // Optional. Shown in the header.
+     'subtitle' => 'A short description',     // Optional. Shown below the title.
+     'header_actions' => [ /* … */ ],         // Optional. Buttons beside Save / Reset.
++    'individual_options' => false,           // Optional. Store every field in its own wp_options row.
+     'tabs'     => [
+         [
+             'id'       => 'tab_id',
+@@ -68,6 +69,7 @@ These are common to every field type:
+ | `columns`     | `int (1..12)`  | `12`     | Grid width. 12 = full row; 6 = half; 4 = third; etc.                                                       |
+ | `conditions`  | `array`        | `null`   | [Conditional visibility](/wp-wireframe/docs/features/conditional-visibility/) rules evaluated against current values.        |
+ | `access`      | `string\|array`| `null`   | [Role / capability gating](/wp-wireframe/docs/features/role-based-access/). Strictly opt-in.                                 |
++| `option_name` | `string`       | unset    | Store this field in its own `wp_options` row instead of the page's settings array. See [Individual option storage](/wp-wireframe/docs/configuration/individual-option-storage/). |
+ | `args`        | `array`        | `[]`     | Type-specific settings — `placeholder`, `rows`, `options`, `multiple`, `mode`, etc.                        |
+ 
+ ## Type-specific settings (`args`)
+diff --git a/docs/src/content/docs/configuration/individual-option-storage.mdx b/docs/src/content/docs/configuration/individual-option-storage.mdx
+new file mode 100644
+index 0000000..1dcf79e
+--- /dev/null
++++ b/docs/src/content/docs/configuration/individual-option-storage.mdx
+@@ -0,0 +1,40 @@
++---
++title: Individual Option Storage
++description: Store fields in their own wp_options rows instead of the page's settings array.
++sidebar:
++  order: 5
++---
++
++By default all fields on a page are saved together in a single `wp_options` array, named by the boot `option_key` (`{prefix}_settings` if unset). To store a field in its own row — handy when integrating with existing code that already calls `get_option()` / `update_option()`, or for easier WP-CLI and `pre_option_*` filter access — give it an `option_name`:
++
++```php
++['id' => 'app_name', 'type' => 'text', 'option_name' => 'my_plugin_app_name'],
++```
++
++Or opt in for every field at once with a root-level key:
++
++```php
++return [
++    'title'              => 'My Settings',
++    'individual_options' => true,          // field 'app_name' → option 'app_name'
++    'fields'             => [ /* ... */ ],
++];
++```
++
++With `individual_options` each row is named after the raw field `id` — useful when the options already exist in the database and don't share a naming convention; just make each field's `id` match its existing option name. A per-field `option_name` always wins over the root key, so exceptions stay easy.
++
++## How it behaves
++
++- **Reads fall back gracefully**: individual row → legacy value in the settings array → field `default`. Adding `option_name` to an already-deployed field just works; the first save migrates the legacy array entry into its own row.
++- **Booleans** (`toggle`, `checkbox`) are stored as `'1'` / `'0'` in the row (a raw `false` can't round-trip through `update_option()`), but `Settings::get()` / `Settings::bool()` and the settings page always give you a real `bool`. Third-party code reading the row directly gets `'1'` / `'0'`.
++- **Arrays** (repeaters, checkboxes, multi-selects) are stored serialized in the single row, exactly as `update_option()` normally handles arrays.
++- **Reset** deletes the individual rows along with the settings array; condition-hidden fields keep their stored rows on save, same as array storage.
++- **Naming is your responsibility** — pick option names that won't collide with other plugins (a name equal to the page's own option key is ignored).
++
++Other plugins and WP-CLI can then work with the value directly:
++
++```bash
++wp option get my_plugin_app_name
++```
++
++See the [QuickChat example](https://github.com/tdrayson/wp-wireframe/tree/main/examples/quickchat), which saves every field to its own row via `individual_options`.
+diff --git a/examples/field-reference/config/settings.php b/examples/field-reference/config/settings.php
+index 3313853..f85da75 100644
+--- a/examples/field-reference/config/settings.php
++++ b/examples/field-reference/config/settings.php
+@@ -41,10 +41,11 @@
+                             'id'          => 'ex_app_name',
+                             'type'        => 'text',
+                             'label'       => __('App name', 'field-reference'),
+-                            'description' => __('Shown in the header of every email.', 'field-reference'),
++                            'description' => __('Shown in the header of every email. Stored in its own wp_options row specified in option_name.', 'field-reference'),
+                             'default'     => 'Acme Newsletter',
+                             'columns'     => 6,
+                             'required'    => true,
++                            'option_name' => 'field_reference_app_name',
+                         ],
+                         [
+                             'id'          => 'ex_slug',
+@@ -163,11 +164,11 @@
+                     'description' => __('Decide who gets pinged and how often.', 'field-reference'),
+                     'fields'      => [
+                         [
+-                            'id'      => 'ex_notifications_enabled',
+-                            'type'    => 'toggle',
+-                            'label'   => __('Enable notifications', 'field-reference'),
+-                            'default' => true,
+-                            'columns' => 12,
++                            'id'          => 'ex_notifications_enabled',
++                            'type'        => 'toggle',
++                            'label'       => __('Enable notifications', 'field-reference'),
++                            'default'     => true,
++                            'columns'     => 12,
+                         ],
+                         [
+                             'id'          => 'ex_channels',
+@@ -322,10 +323,10 @@
+                             'args'        => ['mode' => 'css', 'rows' => 6],
+                         ],
+                         [
+-                            'id'    => 'ex_redirects',
+-                            'type'  => 'repeater',
+-                            'label' => __('Link redirects', 'field-reference'),
+-                            'args'  => [
++                            'id'          => 'ex_redirects',
++                            'type'        => 'repeater',
++                            'label'       => __('Link redirects', 'field-reference'),
++                            'args'        => [
+                                 'sortable'       => true,
+                                 'collapsible'    => true,
+                                 'duplicate_row'  => true,
+diff --git a/examples/quickchat/quickchat.php b/examples/quickchat/quickchat.php
+index 13ec2ae..a27f6f1 100644
+--- a/examples/quickchat/quickchat.php
++++ b/examples/quickchat/quickchat.php
+@@ -27,6 +27,10 @@
+         'config'     => [
+             'title'    => __('QuickChat', 'quickchat'),
+             'subtitle' => __('Drop-in support chat for your site.', 'quickchat'),
++            // Default:`false` saves all options in a single wp_option value as an array.
++	        // `true` saves each option individually using the field's id as the wp_options key.
++	        // Or configure specific fields with `option_name` to save only those as individual wp_options.
++            'individual_options' => true,
+             'sections' => [
+                 [
+                     'id'          => 'connection',
+@@ -34,7 +38,7 @@
+                     'description' => __('Find these in your QuickChat dashboard under Settings → API.', 'quickchat'),
+                     'fields'      => [
+                         [
+-                            'id'       => 'workspace_id',
++                            'id'       => 'quickchat_workspace_id',
+                             'type'     => 'text',
+                             'label'    => __('Workspace ID', 'quickchat'),
+                             'required' => true,
+@@ -42,7 +46,7 @@
+                             'args'     => ['placeholder' => 'ws_...'],
+                         ],
+                         [
+-                            'id'       => 'api_key',
++                            'id'       => 'quickchat_api_key',
+                             'type'     => 'password',
+                             'label'    => __('API key', 'quickchat'),
+                             'required' => true,
+@@ -56,14 +60,14 @@
+                     'title'  => __('Appearance', 'quickchat'),
+                     'fields' => [
+                         [
+-                            'id'      => 'accent_color',
++                            'id'      => 'quickchat_accent_color',
+                             'type'    => 'color',
+                             'label'   => __('Accent color', 'quickchat'),
+                             'default' => '#3858e9',
+                             'columns' => 6,
+                         ],
+                         [
+-                            'id'      => 'position',
++                            'id'      => 'quickchat_position',
+                             'type'    => 'select',
+                             'label'   => __('Position', 'quickchat'),
+                             'default' => 'bottom-right',
+@@ -76,7 +80,7 @@
+                             ],
+                         ],
+                         [
+-                            'id'          => 'greeting',
++                            'id'          => 'quickchat_greeting',
+                             'type'        => 'textarea',
+                             'label'       => __('Greeting message', 'quickchat'),
+                             'description' => __('Shown when the widget opens.', 'quickchat'),
+@@ -90,21 +94,21 @@
+                     'title'  => __('Behaviour', 'quickchat'),
+                     'fields' => [
+                         [
+-                            'id'      => 'show_on_mobile',
++                            'id'      => 'quickchat_show_on_mobile',
+                             'type'    => 'toggle',
+                             'label'   => __('Show on mobile', 'quickchat'),
+                             'default' => true,
+                             'columns' => 6,
+                         ],
+                         [
+-                            'id'      => 'hide_for_logged_in',
++                            'id'      => 'quickchat_hide_for_logged_in',
+                             'type'    => 'toggle',
+                             'label'   => __('Hide for logged-in users', 'quickchat'),
+                             'default' => false,
+                             'columns' => 6,
+                         ],
+                         [
+-                            'id'          => 'delay_seconds',
++                            'id'          => 'quickchat_delay_seconds',
+                             'type'        => 'number',
+                             'label'       => __('Delay before showing (seconds)', 'quickchat'),
+                             'default'     => 3,
+diff --git a/src/Framework/ConfigLoader.php b/src/Framework/ConfigLoader.php
+index 399b43a..56a823d 100644
+--- a/src/Framework/ConfigLoader.php
++++ b/src/Framework/ConfigLoader.php
+@@ -116,6 +116,19 @@ public static function flatFields(string $slug = 'settings'): array
+         return $fields;
+     }
+ 
++    /**
++     * Whether the config opts every field into individual row storage.
++     *
++     * When the root sets `individual_options`, each field is stored in its
++     * own wp_options row named after its raw `id` (unless the field declares
++     * an explicit `option_name`) — for integrating with pre-existing options
++     * that don't share a naming convention.
++     */
++    public static function individualOptions(string $slug = 'settings'): bool
++    {
++        return !empty(self::load($slug)['individual_options']);
++    }
++
+     /**
+      * Clear all cached configs.
+      */
+@@ -137,9 +150,10 @@ private static function normalize(array $raw): array
+     {
+         // Preserve top-level metadata.
+         $normalized = [
+-            'title'          => $raw['title'] ?? '',
+-            'subtitle'       => $raw['subtitle'] ?? '',
+-            'header_actions' => array_values(array_filter((array) ($raw['header_actions'] ?? []), 'is_array')),
++            'title'              => $raw['title'] ?? '',
++            'subtitle'           => $raw['subtitle'] ?? '',
++            'header_actions'     => array_values(array_filter((array) ($raw['header_actions'] ?? []), 'is_array')),
++            'individual_options' => !empty($raw['individual_options']),
+         ];
+ 
+         // Format 1: Fields only — wrap in default section + default tab.
+diff --git a/src/Rest/SettingsController.php b/src/Rest/SettingsController.php
+index 45848aa..2c9ce24 100644
+--- a/src/Rest/SettingsController.php
++++ b/src/Rest/SettingsController.php
+@@ -268,15 +268,7 @@ private static function resetSettings(string $internalId): WP_REST_Response|WP_E
+         if ($map->isLegacy()) {
+             Settings::resetFor($page['option_key']);
+         } else {
+-            $saved = Settings::allFor($page['option_key']);
+-            $editableTopLevel = self::editableTopLevelIds($map->editable);
+-            $remaining = array_diff_key($saved, array_flip($editableTopLevel));
+-
+-            if (empty($remaining)) {
+-                Settings::resetFor($page['option_key']);
+-            } else {
+-                Settings::updateFor($page['option_key'], $remaining);
+-            }
++            Settings::resetFieldsFor($page['option_key'], self::editableTopLevelIds($map->editable));
+         }
+ 
+         do_action(App::hookName($page['prefix'], 'settings_reset'), $page['page_id']);
+diff --git a/src/Settings.php b/src/Settings.php
+index 9553a13..2d445d1 100644
+--- a/src/Settings.php
++++ b/src/Settings.php
+@@ -5,7 +5,9 @@
+ namespace Wireframe;
+ 
+ use Wireframe\Framework\ConfigLoader;
++use Wireframe\Framework\Conditions;
+ use Wireframe\Framework\Fields\FieldRegistry;
++use Wireframe\Framework\Fields\ToggleField;
+ 
+ /**
+  * Settings facade.
+@@ -62,7 +64,7 @@ public static function set(string $optionKey, string $key, mixed $value): bool
+             $settings[$key] = $value;
+         }
+ 
+-        return update_option($optionKey, $settings);
++        return self::persist($optionKey, $settings);
+     }
+ 
+     /**
+@@ -81,6 +83,10 @@ public static function has(string $optionKey, string $key): bool
+ 
+     /**
+      * Remove a setting.
++     *
++     * Forgetting a top-level field stored in its own wp_options row also
++     * deletes that row. Dot-notation keys under such a field just persist
++     * the mutated row value.
+      */
+     public static function forget(string $optionKey, string $key): bool
+     {
+@@ -88,23 +94,37 @@ public static function forget(string $optionKey, string $key): bool
+ 
+         if (str_contains($key, '.')) {
+             self::dotForget($settings, $key);
+-        } else {
+-            unset($settings[$key]);
++
++            return self::persist($optionKey, $settings);
++        }
++
++        unset($settings[$key]);
++
++        $map = self::individualFieldMap($optionKey);
++
++        if (isset($map[$key])) {
++            delete_option($map[$key]['option']);
+         }
+ 
+-        return update_option($optionKey, $settings);
++        return self::persist($optionKey, $settings);
+     }
+ 
+     /**
+      * Get all raw saved settings for an option key (no defaults merged).
+      *
++     * Fields stored in their own wp_options rows (via `option_name` or a
++     * root `individual_options`) are overlaid on top of the array option, so
++     * every read path sees a single combined value map. A row takes
++     * precedence over a legacy entry left in the array option.
++     *
+      * @return array<string, mixed>
+      */
+     public static function all(string $optionKey): array
+     {
+         $saved = get_option($optionKey, []);
++        $saved = is_array($saved) ? $saved : [];
+ 
+-        return is_array($saved) ? $saved : [];
++        return self::overlayIndividual($optionKey, $saved);
+     }
+ 
+     /**
+@@ -144,15 +164,24 @@ public static function update(string $optionKey, array $values, bool $preSanitiz
+             }
+         }
+ 
+-        return update_option($optionKey, $values);
++        return self::persist($optionKey, $values);
+     }
+ 
+     /**
+      * Delete all saved settings (fields revert to defaults).
++     *
++     * Also deletes the individual wp_options rows of fields configured
++     * with `option_name` / `individual_options`.
+      */
+     public static function reset(string $optionKey): bool
+     {
+-        return delete_option($optionKey);
++        $deleted = false;
++
++        foreach (self::individualFieldMap($optionKey) as $row) {
++            $deleted = delete_option($row['option']) || $deleted;
++        }
++
++        return delete_option($optionKey) || $deleted;
+     }
+ 
+     /**
+@@ -348,7 +377,7 @@ public static function allFor(string $optionKey): array
+ 
+     public static function updateFor(string $optionKey, array $values): bool
+     {
+-        return update_option($optionKey, $values);
++        return self::persist($optionKey, $values);
+     }
+ 
+     public static function resetFor(string $optionKey): bool
+@@ -356,6 +385,195 @@ public static function resetFor(string $optionKey): bool
+         return self::reset($optionKey);
+     }
+ 
++    /**
++     * Reset only the given top-level fields, preserving everything else.
++     *
++     * Used by the REST controller's RBAC partial reset: individual rows
++     * are deleted, entries are stripped from the array option, and the
++     * array option itself is deleted once empty.
++     */
++    public static function resetFieldsFor(string $optionKey, array $fieldIds): bool
++    {
++        $map   = self::individualFieldMap($optionKey);
++        $saved = get_option($optionKey, []);
++        $saved = is_array($saved) ? $saved : [];
++
++        $changed = false;
++
++        foreach ($fieldIds as $fieldId) {
++            if (isset($map[$fieldId])) {
++                $changed = delete_option($map[$fieldId]['option']) || $changed;
++            }
++
++            if (array_key_exists($fieldId, $saved)) {
++                unset($saved[$fieldId]);
++                $changed = true;
++            }
++        }
++
++        if ($saved === []) {
++            return delete_option($optionKey) || $changed;
++        }
++
++        return update_option($optionKey, $saved) || $changed;
++    }
++
++    // ─── Individual option storage internals ─────────
++
++    /**
++     * Map of top-level fields stored in their own wp_options rows.
++     *
++     * A field is stored individually when it declares a non-empty
++     * `option_name`, or when the config sets `individual_options` at the
++     * root (row name = raw field `id`). Repeater subfields and stateless
++     * field types are never stored individually, and a name colliding with
++     * the page's own option key is ignored.
++     *
++     * @return array<string, array{option: string, config: array}> Field ID → row name + field config.
++     */
++    private static function individualFieldMap(string $optionKey, ?string $configSlug = null): array
++    {
++        $configSlug ??= App::configSlugForOptionKey($optionKey);
++        $individual  = ConfigLoader::individualOptions($configSlug);
++        $registry    = FieldRegistry::instance();
++        $map         = [];
++
++        foreach (ConfigLoader::flatFields($configSlug) as $fieldId => $fieldConfig) {
++            if (str_contains($fieldId, '.')) {
++                continue;
++            }
++
++            $optionName = self::optionNameFor($fieldConfig, $individual);
++
++            if ($optionName === null || $optionName === $optionKey) {
++                continue;
++            }
++
++            $handler = $registry->get($fieldConfig['type'] ?? 'text');
++
++            if ($handler::isStateless()) {
++                continue;
++            }
++
++            $map[$fieldId] = ['option' => $optionName, 'config' => $fieldConfig];
++        }
++
++        return $map;
++    }
++
++    /**
++     * Resolve the wp_options row name for a field, or null for array storage.
++     */
++    private static function optionNameFor(array $fieldConfig, bool $individual): ?string
++    {
++        $explicit = $fieldConfig['option_name'] ?? null;
++
++        if (is_string($explicit) && $explicit !== '') {
++            return $explicit;
++        }
++
++        if ($individual && ($fieldConfig['id'] ?? '') !== '') {
++            return $fieldConfig['id'];
++        }
++
++        return null;
++    }
++
++    /**
++     * Overlay existing individual rows (decoded) onto the array option values.
++     */
++    private static function overlayIndividual(string $optionKey, array $saved): array
++    {
++        foreach (self::individualFieldMap($optionKey) as $fieldId => $row) {
++            if (self::rowExists($row['option'])) {
++                $saved[$fieldId] = self::decodeRow(get_option($row['option']), $row['config']);
++            }
++        }
++
++        return $saved;
++    }
++
++    /**
++     * Split individual fields out of the values array into their own rows,
++     * then write the remainder to the array option.
++     *
++     * Condition-hidden fields are never written (nor deleted), mirroring
++     * the array-merge preservation semantics of the REST save path.
++     */
++    private static function persist(string $optionKey, array $values): bool
++    {
++        $map = self::individualFieldMap($optionKey);
++
++        if ($map === []) {
++            return update_option($optionKey, $values);
++        }
++
++        $configSlug = App::configSlugForOptionKey($optionKey);
++        $visibility = Conditions::visibilityMap(ConfigLoader::flatFields($configSlug), $values);
++
++        $array   = $values;
++        $changed = false;
++
++        foreach ($map as $fieldId => $row) {
++            $visible = $visibility[$fieldId] ?? true;
++
++            if ($visible && array_key_exists($fieldId, $array)) {
++                $changed = update_option($row['option'], self::encodeRow($array[$fieldId])) || $changed;
++                unset($array[$fieldId]);
++                continue;
++            }
++
++            // Hidden (or absent): if a row already exists it stays
++            // authoritative, so drop the stale array copy; otherwise keep
++            // any legacy array value until the field becomes visible.
++            if (self::rowExists($row['option'])) {
++                unset($array[$fieldId]);
++            }
++        }
++
++        return update_option($optionKey, $array) || $changed;
++    }
++
++    /**
++     * Booleans are stored as '1'/'0' in individual rows: update_option(false)
++     * would store '' and make a no-op save indistinguishable from a failure.
++     */
++    private static function encodeRow(mixed $value): mixed
++    {
++        if (is_bool($value)) {
++            return $value ? '1' : '0';
++        }
++
++        return $value;
++    }
++
++    /**
++     * Reverse encodeRow() and undo stringification of raw scalar rows.
++     */
++    private static function decodeRow(mixed $value, array $fieldConfig): mixed
++    {
++        $type    = $fieldConfig['type'] ?? 'text';
++        $handler = FieldRegistry::instance()->get($type);
++
++        if (is_a($handler, ToggleField::class, true)) {
++            return $value === '1' || $value === 1 || $value === true;
++        }
++
++        if (in_array($type, ['number', 'range'], true) && is_string($value) && is_numeric($value)) {
++            return $value + 0;
++        }
++
++        return $value;
++    }
++
++    private static function rowExists(string $optionName): bool
++    {
++        static $sentinel;
++        $sentinel ??= new \stdClass();
++
++        return get_option($optionName, $sentinel) !== $sentinel;
++    }
++
+     // ─── Dot notation internals ───────────────────────
+ 
+     private static function dotGet(array $array, string $key): mixed
+
+From be3f7e2983fe9dcbeb53a9884f8777a17866b219 Mon Sep 17 00:00:00 2001
+From: Brian Henry <BrianHenryIE@gmail.com>
+Date: Wed, 7 Oct 2026 03:44:58 -0700
+Subject: [PATCH 2/9] Add WP_Mock
+
+---
+ .gitignore          |    1 +
+ composer.json       |   15 +-
+ composer.lock       | 2024 ++++++++++++++++++++++++++++++++++++++++++-
+ phpunit.xml         |   24 +
+ tests/bootstrap.php |    5 +
+ 5 files changed, 2066 insertions(+), 3 deletions(-)
+ create mode 100644 phpunit.xml
+ create mode 100644 tests/bootstrap.php
+
+diff --git a/.gitignore b/.gitignore
+index 56affe5..7520ce9 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -9,3 +9,4 @@ wp-wireframe.zip
+ # wanted in the production bundle.
+ src/assets/*.map
+ 
++.phpunit.result.cache
+diff --git a/composer.json b/composer.json
+index 68d5c55..32ef48c 100644
+--- a/composer.json
++++ b/composer.json
+@@ -12,6 +12,14 @@
+             "bootstrap.php"
+         ]
+     },
++    "autoload-dev": {
++        "psr-4": {
++            "Wireframe\\": "tests/"
++        },
++        "classmap": [
++            "tests/"
++        ]
++    },
+     "keywords": ["wordpress", "settings", "admin", "framework", "react"],
+     "archive": {
+         "exclude": [
+@@ -23,7 +31,12 @@
+             "/.gitignore",
+             "/CHANGELOG.md",
+             "/package.json",
+-            "/package-lock.json"
++            "/package-lock.json",
++            "/phpunit.xml",
++            "/tests"
+         ]
++    },
++    "require-dev": {
++        "10up/wp_mock": "^1.1"
+     }
+ }
+diff --git a/composer.lock b/composer.lock
+index 9410c1d..0095d58 100644
+--- a/composer.lock
++++ b/composer.lock
+@@ -4,7 +4,7 @@
+         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
+         "This file is @generated automatically"
+     ],
+-    "content-hash": "a0b3b4e617cacce338dd0f267f99715d",
++    "content-hash": "847dc85ff65884bc0a3b40c6ace079ff",
+     "packages": [
+         {
+             "name": "magewirephp/validation",
+@@ -49,7 +49,2027 @@
+             "time": "2026-05-12T10:23:15+00:00"
+         }
+     ],
+-    "packages-dev": [],
++    "packages-dev": [
++        {
++            "name": "10up/wp_mock",
++            "version": "1.1.1",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/10up/wp_mock.git",
++                "reference": "446ea70837dda6174c5a1018a40c213ffe6b29f7"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/10up/wp_mock/zipball/446ea70837dda6174c5a1018a40c213ffe6b29f7",
++                "reference": "446ea70837dda6174c5a1018a40c213ffe6b29f7",
++                "shasum": ""
++            },
++            "require": {
++                "antecedent/patchwork": "^2.1",
++                "mockery/mockery": "^1.6",
++                "php": ">=7.4 < 9",
++                "phpunit/phpunit": "^9.6"
++            },
++            "require-dev": {
++                "behat/behat": "^v3.11.0",
++                "dealerdirect/phpcodesniffer-composer-installer": "^0.7",
++                "friendsofphp/php-cs-fixer": "^3.4",
++                "php-coveralls/php-coveralls": "^v2.7",
++                "php-stubs/wordpress-globals": "^0.2",
++                "php-stubs/wordpress-stubs": "^6.3",
++                "phpcompatibility/php-compatibility": "^9.3",
++                "phpstan/phpstan": "^1.10",
++                "phpstan/phpstan-mockery": "^1.1",
++                "phpstan/phpstan-phpunit": "^1.3",
++                "sebastian/comparator": "^4.0.8",
++                "sempro/phpunit-pretty-print": "^1.4"
++            },
++            "type": "library",
++            "autoload": {
++                "psr-4": {
++                    "WP_Mock\\": "./php/WP_Mock"
++                },
++                "classmap": [
++                    "php/WP_Mock.php"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "description": "A mocking library to take the pain out of unit testing for WordPress",
++            "support": {
++                "issues": "https://github.com/10up/wp_mock/issues",
++                "source": "https://github.com/10up/wp_mock/tree/1.1.1"
++            },
++            "time": "2025-12-02T21:19:19+00:00"
++        },
++        {
++            "name": "antecedent/patchwork",
++            "version": "2.2.3",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/antecedent/patchwork.git",
++                "reference": "8b6b235f405af175259c8f56aea5fc23ab9f03ce"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/antecedent/patchwork/zipball/8b6b235f405af175259c8f56aea5fc23ab9f03ce",
++                "reference": "8b6b235f405af175259c8f56aea5fc23ab9f03ce",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.1.0"
++            },
++            "require-dev": {
++                "phpunit/phpunit": ">=4"
++            },
++            "type": "library",
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "MIT"
++            ],
++            "authors": [
++                {
++                    "name": "Ignas Rudaitis",
++                    "email": "ignas.rudaitis@gmail.com"
++                }
++            ],
++            "description": "Method redefinition (monkey-patching) functionality for PHP.",
++            "homepage": "https://antecedent.github.io/patchwork/",
++            "keywords": [
++                "aop",
++                "aspect",
++                "interception",
++                "monkeypatching",
++                "redefinition",
++                "runkit",
++                "testing"
++            ],
++            "support": {
++                "issues": "https://github.com/antecedent/patchwork/issues",
++                "source": "https://github.com/antecedent/patchwork/tree/2.2.3"
++            },
++            "time": "2025-09-17T09:00:56+00:00"
++        },
++        {
++            "name": "doctrine/instantiator",
++            "version": "2.0.0",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/doctrine/instantiator.git",
++                "reference": "c6222283fa3f4ac679f8b9ced9a4e23f163e80d0"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/doctrine/instantiator/zipball/c6222283fa3f4ac679f8b9ced9a4e23f163e80d0",
++                "reference": "c6222283fa3f4ac679f8b9ced9a4e23f163e80d0",
++                "shasum": ""
++            },
++            "require": {
++                "php": "^8.1"
++            },
++            "require-dev": {
++                "doctrine/coding-standard": "^11",
++                "ext-pdo": "*",
++                "ext-phar": "*",
++                "phpbench/phpbench": "^1.2",
++                "phpstan/phpstan": "^1.9.4",
++                "phpstan/phpstan-phpunit": "^1.3",
++                "phpunit/phpunit": "^9.5.27",
++                "vimeo/psalm": "^5.4"
++            },
++            "type": "library",
++            "autoload": {
++                "psr-4": {
++                    "Doctrine\\Instantiator\\": "src/Doctrine/Instantiator/"
++                }
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "MIT"
++            ],
++            "authors": [
++                {
++                    "name": "Marco Pivetta",
++                    "email": "ocramius@gmail.com",
++                    "homepage": "https://ocramius.github.io/"
++                }
++            ],
++            "description": "A small, lightweight utility to instantiate objects in PHP without invoking their constructors",
++            "homepage": "https://www.doctrine-project.org/projects/instantiator.html",
++            "keywords": [
++                "constructor",
++                "instantiate"
++            ],
++            "support": {
++                "issues": "https://github.com/doctrine/instantiator/issues",
++                "source": "https://github.com/doctrine/instantiator/tree/2.0.0"
++            },
++            "funding": [
++                {
++                    "url": "https://www.doctrine-project.org/sponsorship.html",
++                    "type": "custom"
++                },
++                {
++                    "url": "https://www.patreon.com/phpdoctrine",
++                    "type": "patreon"
++                },
++                {
++                    "url": "https://tidelift.com/funding/github/packagist/doctrine%2Finstantiator",
++                    "type": "tidelift"
++                }
++            ],
++            "time": "2022-12-30T00:23:10+00:00"
++        },
++        {
++            "name": "hamcrest/hamcrest-php",
++            "version": "v3.0.0",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/hamcrest/hamcrest-php.git",
++                "reference": "b61cd040da1a4925bc90a51c074f5297e7c0fa52"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/hamcrest/hamcrest-php/zipball/b61cd040da1a4925bc90a51c074f5297e7c0fa52",
++                "reference": "b61cd040da1a4925bc90a51c074f5297e7c0fa52",
++                "shasum": ""
++            },
++            "require": {
++                "ext-ctype": "*",
++                "ext-dom": "*",
++                "php": "^7.4|^8.0"
++            },
++            "replace": {
++                "cordoval/hamcrest-php": "*",
++                "davedevelopment/hamcrest-php": "*",
++                "kodova/hamcrest-php": "*"
++            },
++            "require-dev": {
++                "phpstan/phpstan": "^2.1",
++                "phpstan/phpstan-phpunit": "^2.0",
++                "phpunit/php-file-iterator": "^1.4 || ^2.0 || ^3.0",
++                "phpunit/phpunit": "^4.8.36 || ^5.7 || ^6.5 || ^7.0 || ^8.0 || ^9.0"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "3.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "hamcrest"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "description": "This is the PHP port of Hamcrest Matchers",
++            "keywords": [
++                "test"
++            ],
++            "support": {
++                "issues": "https://github.com/hamcrest/hamcrest-php/issues",
++                "source": "https://github.com/hamcrest/hamcrest-php/tree/v3.0.0"
++            },
++            "time": "2026-03-17T11:56:53+00:00"
++        },
++        {
++            "name": "mockery/mockery",
++            "version": "1.6.15",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/mockery/mockery.git",
++                "reference": "967a801bd188989a5669bd280f252d51c0fdc9ee"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/mockery/mockery/zipball/967a801bd188989a5669bd280f252d51c0fdc9ee",
++                "reference": "967a801bd188989a5669bd280f252d51c0fdc9ee",
++                "shasum": ""
++            },
++            "require": {
++                "hamcrest/hamcrest-php": "^2.0 || ^3.0",
++                "php": ">=7.3"
++            },
++            "conflict": {
++                "phpunit/phpunit": "<8.0"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.6.36",
++                "symplify/easy-coding-standard": "^13.2.17"
++            },
++            "type": "library",
++            "autoload": {
++                "files": [
++                    "library/helpers.php",
++                    "library/Mockery.php"
++                ],
++                "psr-4": {
++                    "Mockery\\": "library/Mockery"
++                }
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Pádraic Brady",
++                    "email": "padraic.brady@gmail.com",
++                    "homepage": "https://github.com/padraic",
++                    "role": "Author"
++                },
++                {
++                    "name": "Dave Marshall",
++                    "email": "dave.marshall@atstsolutions.co.uk",
++                    "homepage": "https://davedevelopment.co.uk",
++                    "role": "Developer"
++                },
++                {
++                    "name": "Nathanael Esayeas",
++                    "email": "nathanael.esayeas@protonmail.com",
++                    "homepage": "https://github.com/ghostwriter",
++                    "role": "Lead Developer"
++                }
++            ],
++            "description": "Mockery is a simple yet flexible PHP mock object framework",
++            "homepage": "https://github.com/mockery/mockery",
++            "keywords": [
++                "BDD",
++                "TDD",
++                "library",
++                "mock",
++                "mock objects",
++                "mockery",
++                "stub",
++                "test",
++                "test double",
++                "testing"
++            ],
++            "support": {
++                "docs": "https://docs.mockery.io/",
++                "issues": "https://github.com/mockery/mockery/issues",
++                "rss": "https://github.com/mockery/mockery/releases.atom",
++                "security": "https://github.com/mockery/mockery/security/advisories",
++                "source": "https://github.com/mockery/mockery"
++            },
++            "time": "2026-08-19T19:37:52+00:00"
++        },
++        {
++            "name": "myclabs/deep-copy",
++            "version": "1.14.0",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/myclabs/DeepCopy.git",
++                "reference": "8680aa248f8e07bc8fb43f56f0f5fc77a0c96aae"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/myclabs/DeepCopy/zipball/8680aa248f8e07bc8fb43f56f0f5fc77a0c96aae",
++                "reference": "8680aa248f8e07bc8fb43f56f0f5fc77a0c96aae",
++                "shasum": ""
++            },
++            "require": {
++                "php": "^8.0"
++            },
++            "conflict": {
++                "doctrine/collections": "<1.6.8",
++                "doctrine/common": "<2.13.3 || >=3 <3.2.2"
++            },
++            "require-dev": {
++                "doctrine/collections": "^1.6.8",
++                "doctrine/common": "^2.13.3 || ^3.2.2",
++                "phpspec/prophecy": "^1.10",
++                "phpunit/phpunit": "^7.5.20 || ^8.5.23 || ^9.5.13"
++            },
++            "type": "library",
++            "autoload": {
++                "files": [
++                    "src/DeepCopy/deep_copy.php"
++                ],
++                "psr-4": {
++                    "DeepCopy\\": "src/DeepCopy/"
++                }
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "MIT"
++            ],
++            "description": "Create deep copies (clones) of your objects",
++            "keywords": [
++                "clone",
++                "copy",
++                "duplicate",
++                "object",
++                "object graph"
++            ],
++            "support": {
++                "issues": "https://github.com/myclabs/DeepCopy/issues",
++                "source": "https://github.com/myclabs/DeepCopy/tree/1.14.0"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/mnapoli",
++                    "type": "github"
++                }
++            ],
++            "time": "2026-08-11T10:17:44+00:00"
++        },
++        {
++            "name": "nikic/php-parser",
++            "version": "v5.9.0",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/nikic/PHP-Parser.git",
++                "reference": "9e33da9553fe7786f0962b35f4e4ecf01be89def"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/nikic/PHP-Parser/zipball/9e33da9553fe7786f0962b35f4e4ecf01be89def",
++                "reference": "9e33da9553fe7786f0962b35f4e4ecf01be89def",
++                "shasum": ""
++            },
++            "require": {
++                "ext-json": "*",
++                "ext-tokenizer": "*",
++                "php": ">=7.4"
++            },
++            "require-dev": {
++                "ircmaxell/php-yacc": "^0.0.7",
++                "phpunit/phpunit": "^9.0"
++            },
++            "bin": [
++                "bin/php-parse"
++            ],
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "5.x-dev"
++                }
++            },
++            "autoload": {
++                "psr-4": {
++                    "PhpParser\\": "lib/PhpParser"
++                }
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Nikita Popov"
++                }
++            ],
++            "description": "A PHP parser written in PHP",
++            "keywords": [
++                "parser",
++                "php"
++            ],
++            "support": {
++                "issues": "https://github.com/nikic/PHP-Parser/issues",
++                "source": "https://github.com/nikic/PHP-Parser/tree/v5.9.0"
++            },
++            "time": "2026-09-13T18:51:52+00:00"
++        },
++        {
++            "name": "phar-io/manifest",
++            "version": "2.0.4",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/phar-io/manifest.git",
++                "reference": "54750ef60c58e43759730615a392c31c80e23176"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/phar-io/manifest/zipball/54750ef60c58e43759730615a392c31c80e23176",
++                "reference": "54750ef60c58e43759730615a392c31c80e23176",
++                "shasum": ""
++            },
++            "require": {
++                "ext-dom": "*",
++                "ext-libxml": "*",
++                "ext-phar": "*",
++                "ext-xmlwriter": "*",
++                "phar-io/version": "^3.0.1",
++                "php": "^7.2 || ^8.0"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "2.0.x-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Arne Blankerts",
++                    "email": "arne@blankerts.de",
++                    "role": "Developer"
++                },
++                {
++                    "name": "Sebastian Heuer",
++                    "email": "sebastian@phpeople.de",
++                    "role": "Developer"
++                },
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "Developer"
++                }
++            ],
++            "description": "Component for reading phar.io manifest information from a PHP Archive (PHAR)",
++            "support": {
++                "issues": "https://github.com/phar-io/manifest/issues",
++                "source": "https://github.com/phar-io/manifest/tree/2.0.4"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/theseer",
++                    "type": "github"
++                }
++            ],
++            "time": "2024-03-03T12:33:53+00:00"
++        },
++        {
++            "name": "phar-io/version",
++            "version": "3.2.1",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/phar-io/version.git",
++                "reference": "4f7fd7836c6f332bb2933569e566a0d6c4cbed74"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/phar-io/version/zipball/4f7fd7836c6f332bb2933569e566a0d6c4cbed74",
++                "reference": "4f7fd7836c6f332bb2933569e566a0d6c4cbed74",
++                "shasum": ""
++            },
++            "require": {
++                "php": "^7.2 || ^8.0"
++            },
++            "type": "library",
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Arne Blankerts",
++                    "email": "arne@blankerts.de",
++                    "role": "Developer"
++                },
++                {
++                    "name": "Sebastian Heuer",
++                    "email": "sebastian@phpeople.de",
++                    "role": "Developer"
++                },
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "Developer"
++                }
++            ],
++            "description": "Library for handling version information and constraints",
++            "support": {
++                "issues": "https://github.com/phar-io/version/issues",
++                "source": "https://github.com/phar-io/version/tree/3.2.1"
++            },
++            "time": "2022-02-21T01:04:05+00:00"
++        },
++        {
++            "name": "phpunit/php-code-coverage",
++            "version": "9.2.32",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/php-code-coverage.git",
++                "reference": "85402a822d1ecf1db1096959413d35e1c37cf1a5"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/php-code-coverage/zipball/85402a822d1ecf1db1096959413d35e1c37cf1a5",
++                "reference": "85402a822d1ecf1db1096959413d35e1c37cf1a5",
++                "shasum": ""
++            },
++            "require": {
++                "ext-dom": "*",
++                "ext-libxml": "*",
++                "ext-xmlwriter": "*",
++                "nikic/php-parser": "^4.19.1 || ^5.1.0",
++                "php": ">=7.3",
++                "phpunit/php-file-iterator": "^3.0.6",
++                "phpunit/php-text-template": "^2.0.4",
++                "sebastian/code-unit-reverse-lookup": "^2.0.3",
++                "sebastian/complexity": "^2.0.3",
++                "sebastian/environment": "^5.1.5",
++                "sebastian/lines-of-code": "^1.0.4",
++                "sebastian/version": "^3.0.2",
++                "theseer/tokenizer": "^1.2.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.6"
++            },
++            "suggest": {
++                "ext-pcov": "PHP extension that provides line coverage",
++                "ext-xdebug": "PHP extension that provides line coverage as well as branch and path coverage"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-main": "9.2.x-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Library that provides collection, processing, and rendering functionality for PHP code coverage information.",
++            "homepage": "https://github.com/sebastianbergmann/php-code-coverage",
++            "keywords": [
++                "coverage",
++                "testing",
++                "xunit"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/php-code-coverage/issues",
++                "security": "https://github.com/sebastianbergmann/php-code-coverage/security/policy",
++                "source": "https://github.com/sebastianbergmann/php-code-coverage/tree/9.2.32"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2024-08-22T04:23:01+00:00"
++        },
++        {
++            "name": "phpunit/php-file-iterator",
++            "version": "3.0.6",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/php-file-iterator.git",
++                "reference": "cf1c2e7c203ac650e352f4cc675a7021e7d1b3cf"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/php-file-iterator/zipball/cf1c2e7c203ac650e352f4cc675a7021e7d1b3cf",
++                "reference": "cf1c2e7c203ac650e352f4cc675a7021e7d1b3cf",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "3.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "FilterIterator implementation that filters files based on a list of suffixes.",
++            "homepage": "https://github.com/sebastianbergmann/php-file-iterator/",
++            "keywords": [
++                "filesystem",
++                "iterator"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/php-file-iterator/issues",
++                "source": "https://github.com/sebastianbergmann/php-file-iterator/tree/3.0.6"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2021-12-02T12:48:52+00:00"
++        },
++        {
++            "name": "phpunit/php-invoker",
++            "version": "3.1.1",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/php-invoker.git",
++                "reference": "5a10147d0aaf65b58940a0b72f71c9ac0423cc67"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/php-invoker/zipball/5a10147d0aaf65b58940a0b72f71c9ac0423cc67",
++                "reference": "5a10147d0aaf65b58940a0b72f71c9ac0423cc67",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "ext-pcntl": "*",
++                "phpunit/phpunit": "^9.3"
++            },
++            "suggest": {
++                "ext-pcntl": "*"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "3.1-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Invoke callables with a timeout",
++            "homepage": "https://github.com/sebastianbergmann/php-invoker/",
++            "keywords": [
++                "process"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/php-invoker/issues",
++                "source": "https://github.com/sebastianbergmann/php-invoker/tree/3.1.1"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2020-09-28T05:58:55+00:00"
++        },
++        {
++            "name": "phpunit/php-text-template",
++            "version": "2.0.4",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/php-text-template.git",
++                "reference": "5da5f67fc95621df9ff4c4e5a84d6a8a2acf7c28"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/php-text-template/zipball/5da5f67fc95621df9ff4c4e5a84d6a8a2acf7c28",
++                "reference": "5da5f67fc95621df9ff4c4e5a84d6a8a2acf7c28",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "2.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Simple template engine.",
++            "homepage": "https://github.com/sebastianbergmann/php-text-template/",
++            "keywords": [
++                "template"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/php-text-template/issues",
++                "source": "https://github.com/sebastianbergmann/php-text-template/tree/2.0.4"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2020-10-26T05:33:50+00:00"
++        },
++        {
++            "name": "phpunit/php-timer",
++            "version": "5.0.3",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/php-timer.git",
++                "reference": "5a63ce20ed1b5bf577850e2c4e87f4aa902afbd2"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/php-timer/zipball/5a63ce20ed1b5bf577850e2c4e87f4aa902afbd2",
++                "reference": "5a63ce20ed1b5bf577850e2c4e87f4aa902afbd2",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "5.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Utility class for timing",
++            "homepage": "https://github.com/sebastianbergmann/php-timer/",
++            "keywords": [
++                "timer"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/php-timer/issues",
++                "source": "https://github.com/sebastianbergmann/php-timer/tree/5.0.3"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2020-10-26T13:16:10+00:00"
++        },
++        {
++            "name": "phpunit/phpunit",
++            "version": "9.6.38",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/phpunit.git",
++                "reference": "8b5f757e8e92071bfdbfa93943f94f84c4e31007"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/phpunit/zipball/8b5f757e8e92071bfdbfa93943f94f84c4e31007",
++                "reference": "8b5f757e8e92071bfdbfa93943f94f84c4e31007",
++                "shasum": ""
++            },
++            "require": {
++                "doctrine/instantiator": "^1.5.0 || ^2",
++                "ext-dom": "*",
++                "ext-filter": "*",
++                "ext-json": "*",
++                "ext-libxml": "*",
++                "ext-mbstring": "*",
++                "ext-xmlwriter": "*",
++                "myclabs/deep-copy": "^1.13.4",
++                "phar-io/manifest": "^2.0.4",
++                "phar-io/version": "^3.2.1",
++                "php": ">=7.3",
++                "phpunit/php-code-coverage": "^9.2.32",
++                "phpunit/php-file-iterator": "^3.0.6",
++                "phpunit/php-invoker": "^3.1.1",
++                "phpunit/php-text-template": "^2.0.4",
++                "phpunit/php-timer": "^5.0.3",
++                "sebastian/cli-parser": "^1.0.2",
++                "sebastian/code-unit": "^1.0.8",
++                "sebastian/comparator": "^4.0.10",
++                "sebastian/diff": "^4.0.6",
++                "sebastian/environment": "^5.1.5",
++                "sebastian/exporter": "^4.0.9",
++                "sebastian/global-state": "^5.0.8",
++                "sebastian/object-enumerator": "^4.0.4",
++                "sebastian/resource-operations": "^3.0.4",
++                "sebastian/type": "^3.2.1",
++                "sebastian/version": "^3.0.2"
++            },
++            "suggest": {
++                "ext-soap": "To be able to generate mocks based on WSDL files",
++                "ext-xdebug": "PHP extension that provides line coverage as well as branch and path coverage"
++            },
++            "bin": [
++                "phpunit"
++            ],
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "9.6-dev"
++                }
++            },
++            "autoload": {
++                "files": [
++                    "src/Framework/Assert/Functions.php"
++                ],
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "The PHP Unit Testing framework.",
++            "homepage": "https://phpunit.de/",
++            "keywords": [
++                "phpunit",
++                "testing",
++                "xunit"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/phpunit/issues",
++                "security": "https://github.com/sebastianbergmann/phpunit/security/policy",
++                "source": "https://github.com/sebastianbergmann/phpunit/tree/9.6.38"
++            },
++            "funding": [
++                {
++                    "url": "https://phpunit.de/sponsoring.html",
++                    "type": "other"
++                }
++            ],
++            "time": "2026-10-05T05:44:26+00:00"
++        },
++        {
++            "name": "sebastian/cli-parser",
++            "version": "1.0.2",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/cli-parser.git",
++                "reference": "2b56bea83a09de3ac06bb18b92f068e60cc6f50b"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/cli-parser/zipball/2b56bea83a09de3ac06bb18b92f068e60cc6f50b",
++                "reference": "2b56bea83a09de3ac06bb18b92f068e60cc6f50b",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "1.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Library for parsing CLI options",
++            "homepage": "https://github.com/sebastianbergmann/cli-parser",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/cli-parser/issues",
++                "source": "https://github.com/sebastianbergmann/cli-parser/tree/1.0.2"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2024-03-02T06:27:43+00:00"
++        },
++        {
++            "name": "sebastian/code-unit",
++            "version": "1.0.8",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/code-unit.git",
++                "reference": "1fc9f64c0927627ef78ba436c9b17d967e68e120"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/code-unit/zipball/1fc9f64c0927627ef78ba436c9b17d967e68e120",
++                "reference": "1fc9f64c0927627ef78ba436c9b17d967e68e120",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "1.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Collection of value objects that represent the PHP code units",
++            "homepage": "https://github.com/sebastianbergmann/code-unit",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/code-unit/issues",
++                "source": "https://github.com/sebastianbergmann/code-unit/tree/1.0.8"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2020-10-26T13:08:54+00:00"
++        },
++        {
++            "name": "sebastian/code-unit-reverse-lookup",
++            "version": "2.0.3",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/code-unit-reverse-lookup.git",
++                "reference": "ac91f01ccec49fb77bdc6fd1e548bc70f7faa3e5"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/code-unit-reverse-lookup/zipball/ac91f01ccec49fb77bdc6fd1e548bc70f7faa3e5",
++                "reference": "ac91f01ccec49fb77bdc6fd1e548bc70f7faa3e5",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "2.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                }
++            ],
++            "description": "Looks up which function or method a line of code belongs to",
++            "homepage": "https://github.com/sebastianbergmann/code-unit-reverse-lookup/",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/code-unit-reverse-lookup/issues",
++                "source": "https://github.com/sebastianbergmann/code-unit-reverse-lookup/tree/2.0.3"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2020-09-28T05:30:19+00:00"
++        },
++        {
++            "name": "sebastian/comparator",
++            "version": "4.0.10",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/comparator.git",
++                "reference": "e4df00b9b3571187db2831ae9aada2c6efbd715d"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/comparator/zipball/e4df00b9b3571187db2831ae9aada2c6efbd715d",
++                "reference": "e4df00b9b3571187db2831ae9aada2c6efbd715d",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3",
++                "sebastian/diff": "^4.0",
++                "sebastian/exporter": "^4.0"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "4.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                },
++                {
++                    "name": "Jeff Welch",
++                    "email": "whatthejeff@gmail.com"
++                },
++                {
++                    "name": "Volker Dusch",
++                    "email": "github@wallbash.com"
++                },
++                {
++                    "name": "Bernhard Schussek",
++                    "email": "bschussek@2bepublished.at"
++                }
++            ],
++            "description": "Provides the functionality to compare PHP values for equality",
++            "homepage": "https://github.com/sebastianbergmann/comparator",
++            "keywords": [
++                "comparator",
++                "compare",
++                "equality"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/comparator/issues",
++                "source": "https://github.com/sebastianbergmann/comparator/tree/4.0.10"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                },
++                {
++                    "url": "https://liberapay.com/sebastianbergmann",
++                    "type": "liberapay"
++                },
++                {
++                    "url": "https://thanks.dev/u/gh/sebastianbergmann",
++                    "type": "thanks_dev"
++                },
++                {
++                    "url": "https://tidelift.com/funding/github/packagist/sebastian/comparator",
++                    "type": "tidelift"
++                }
++            ],
++            "time": "2026-01-24T09:22:56+00:00"
++        },
++        {
++            "name": "sebastian/complexity",
++            "version": "2.0.3",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/complexity.git",
++                "reference": "25f207c40d62b8b7aa32f5ab026c53561964053a"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/complexity/zipball/25f207c40d62b8b7aa32f5ab026c53561964053a",
++                "reference": "25f207c40d62b8b7aa32f5ab026c53561964053a",
++                "shasum": ""
++            },
++            "require": {
++                "nikic/php-parser": "^4.18 || ^5.0",
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "2.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Library for calculating the complexity of PHP code units",
++            "homepage": "https://github.com/sebastianbergmann/complexity",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/complexity/issues",
++                "source": "https://github.com/sebastianbergmann/complexity/tree/2.0.3"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2023-12-22T06:19:30+00:00"
++        },
++        {
++            "name": "sebastian/diff",
++            "version": "4.0.6",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/diff.git",
++                "reference": "ba01945089c3a293b01ba9badc29ad55b106b0bc"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/diff/zipball/ba01945089c3a293b01ba9badc29ad55b106b0bc",
++                "reference": "ba01945089c3a293b01ba9badc29ad55b106b0bc",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3",
++                "symfony/process": "^4.2 || ^5"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "4.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                },
++                {
++                    "name": "Kore Nordmann",
++                    "email": "mail@kore-nordmann.de"
++                }
++            ],
++            "description": "Diff implementation",
++            "homepage": "https://github.com/sebastianbergmann/diff",
++            "keywords": [
++                "diff",
++                "udiff",
++                "unidiff",
++                "unified diff"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/diff/issues",
++                "source": "https://github.com/sebastianbergmann/diff/tree/4.0.6"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2024-03-02T06:30:58+00:00"
++        },
++        {
++            "name": "sebastian/environment",
++            "version": "5.1.5",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/environment.git",
++                "reference": "830c43a844f1f8d5b7a1f6d6076b784454d8b7ed"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/environment/zipball/830c43a844f1f8d5b7a1f6d6076b784454d8b7ed",
++                "reference": "830c43a844f1f8d5b7a1f6d6076b784454d8b7ed",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "suggest": {
++                "ext-posix": "*"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "5.1-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                }
++            ],
++            "description": "Provides functionality to handle HHVM/PHP environments",
++            "homepage": "http://www.github.com/sebastianbergmann/environment",
++            "keywords": [
++                "Xdebug",
++                "environment",
++                "hhvm"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/environment/issues",
++                "source": "https://github.com/sebastianbergmann/environment/tree/5.1.5"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2023-02-03T06:03:51+00:00"
++        },
++        {
++            "name": "sebastian/exporter",
++            "version": "4.0.9",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/exporter.git",
++                "reference": "4352c1a3df741a7ba9e61af6fed51d1fee41cbf7"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/exporter/zipball/4352c1a3df741a7ba9e61af6fed51d1fee41cbf7",
++                "reference": "4352c1a3df741a7ba9e61af6fed51d1fee41cbf7",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3",
++                "sebastian/recursion-context": "^4.0"
++            },
++            "require-dev": {
++                "ext-mbstring": "*",
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "4.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                },
++                {
++                    "name": "Jeff Welch",
++                    "email": "whatthejeff@gmail.com"
++                },
++                {
++                    "name": "Volker Dusch",
++                    "email": "github@wallbash.com"
++                },
++                {
++                    "name": "Adam Harvey",
++                    "email": "aharvey@php.net"
++                },
++                {
++                    "name": "Bernhard Schussek",
++                    "email": "bschussek@gmail.com"
++                }
++            ],
++            "description": "Provides the functionality to export PHP variables for visualization",
++            "homepage": "https://www.github.com/sebastianbergmann/exporter",
++            "keywords": [
++                "export",
++                "exporter"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/exporter/issues",
++                "source": "https://github.com/sebastianbergmann/exporter/tree/4.0.9"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                },
++                {
++                    "url": "https://liberapay.com/sebastianbergmann",
++                    "type": "liberapay"
++                },
++                {
++                    "url": "https://thanks.dev/u/gh/sebastianbergmann",
++                    "type": "thanks_dev"
++                },
++                {
++                    "url": "https://tidelift.com/funding/github/packagist/sebastian/exporter",
++                    "type": "tidelift"
++                }
++            ],
++            "time": "2026-08-11T04:55:59+00:00"
++        },
++        {
++            "name": "sebastian/global-state",
++            "version": "5.0.8",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/global-state.git",
++                "reference": "b6781316bdcd28260904e7cc18ec983d0d2ef4f6"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/global-state/zipball/b6781316bdcd28260904e7cc18ec983d0d2ef4f6",
++                "reference": "b6781316bdcd28260904e7cc18ec983d0d2ef4f6",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3",
++                "sebastian/object-reflector": "^2.0",
++                "sebastian/recursion-context": "^4.0"
++            },
++            "require-dev": {
++                "ext-dom": "*",
++                "phpunit/phpunit": "^9.3"
++            },
++            "suggest": {
++                "ext-uopz": "*"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "5.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                }
++            ],
++            "description": "Snapshotting of global state",
++            "homepage": "http://www.github.com/sebastianbergmann/global-state",
++            "keywords": [
++                "global state"
++            ],
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/global-state/issues",
++                "source": "https://github.com/sebastianbergmann/global-state/tree/5.0.8"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                },
++                {
++                    "url": "https://liberapay.com/sebastianbergmann",
++                    "type": "liberapay"
++                },
++                {
++                    "url": "https://thanks.dev/u/gh/sebastianbergmann",
++                    "type": "thanks_dev"
++                },
++                {
++                    "url": "https://tidelift.com/funding/github/packagist/sebastian/global-state",
++                    "type": "tidelift"
++                }
++            ],
++            "time": "2025-08-10T07:10:35+00:00"
++        },
++        {
++            "name": "sebastian/lines-of-code",
++            "version": "1.0.4",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/lines-of-code.git",
++                "reference": "e1e4a170560925c26d424b6a03aed157e7dcc5c5"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/lines-of-code/zipball/e1e4a170560925c26d424b6a03aed157e7dcc5c5",
++                "reference": "e1e4a170560925c26d424b6a03aed157e7dcc5c5",
++                "shasum": ""
++            },
++            "require": {
++                "nikic/php-parser": "^4.18 || ^5.0",
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "1.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Library for counting the lines of code in PHP source code",
++            "homepage": "https://github.com/sebastianbergmann/lines-of-code",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/lines-of-code/issues",
++                "source": "https://github.com/sebastianbergmann/lines-of-code/tree/1.0.4"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2023-12-22T06:20:34+00:00"
++        },
++        {
++            "name": "sebastian/object-enumerator",
++            "version": "4.0.4",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/object-enumerator.git",
++                "reference": "5c9eeac41b290a3712d88851518825ad78f45c71"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/object-enumerator/zipball/5c9eeac41b290a3712d88851518825ad78f45c71",
++                "reference": "5c9eeac41b290a3712d88851518825ad78f45c71",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3",
++                "sebastian/object-reflector": "^2.0",
++                "sebastian/recursion-context": "^4.0"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "4.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                }
++            ],
++            "description": "Traverses array structures and object graphs to enumerate all referenced objects",
++            "homepage": "https://github.com/sebastianbergmann/object-enumerator/",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/object-enumerator/issues",
++                "source": "https://github.com/sebastianbergmann/object-enumerator/tree/4.0.4"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2020-10-26T13:12:34+00:00"
++        },
++        {
++            "name": "sebastian/object-reflector",
++            "version": "2.0.4",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/object-reflector.git",
++                "reference": "b4f479ebdbf63ac605d183ece17d8d7fe49c15c7"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/object-reflector/zipball/b4f479ebdbf63ac605d183ece17d8d7fe49c15c7",
++                "reference": "b4f479ebdbf63ac605d183ece17d8d7fe49c15c7",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "2.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                }
++            ],
++            "description": "Allows reflection of object attributes, including inherited and non-public ones",
++            "homepage": "https://github.com/sebastianbergmann/object-reflector/",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/object-reflector/issues",
++                "source": "https://github.com/sebastianbergmann/object-reflector/tree/2.0.4"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2020-10-26T13:14:26+00:00"
++        },
++        {
++            "name": "sebastian/recursion-context",
++            "version": "4.0.7",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/recursion-context.git",
++                "reference": "c85be6922b7fd365942b986b9a50397d65407611"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/recursion-context/zipball/c85be6922b7fd365942b986b9a50397d65407611",
++                "reference": "c85be6922b7fd365942b986b9a50397d65407611",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "4.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                },
++                {
++                    "name": "Jeff Welch",
++                    "email": "whatthejeff@gmail.com"
++                },
++                {
++                    "name": "Adam Harvey",
++                    "email": "aharvey@php.net"
++                }
++            ],
++            "description": "Provides functionality to recursively process PHP variables",
++            "homepage": "https://github.com/sebastianbergmann/recursion-context",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/recursion-context/issues",
++                "source": "https://github.com/sebastianbergmann/recursion-context/tree/4.0.7"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                },
++                {
++                    "url": "https://liberapay.com/sebastianbergmann",
++                    "type": "liberapay"
++                },
++                {
++                    "url": "https://thanks.dev/u/gh/sebastianbergmann",
++                    "type": "thanks_dev"
++                },
++                {
++                    "url": "https://tidelift.com/funding/github/packagist/sebastian/recursion-context",
++                    "type": "tidelift"
++                }
++            ],
++            "time": "2026-08-11T05:25:24+00:00"
++        },
++        {
++            "name": "sebastian/resource-operations",
++            "version": "3.0.4",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/resource-operations.git",
++                "reference": "05d5692a7993ecccd56a03e40cd7e5b09b1d404e"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/resource-operations/zipball/05d5692a7993ecccd56a03e40cd7e5b09b1d404e",
++                "reference": "05d5692a7993ecccd56a03e40cd7e5b09b1d404e",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.0"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-main": "3.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de"
++                }
++            ],
++            "description": "Provides a list of PHP built-in functions that operate on resources",
++            "homepage": "https://www.github.com/sebastianbergmann/resource-operations",
++            "support": {
++                "source": "https://github.com/sebastianbergmann/resource-operations/tree/3.0.4"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2024-03-14T16:00:52+00:00"
++        },
++        {
++            "name": "sebastian/type",
++            "version": "3.2.1",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/type.git",
++                "reference": "75e2c2a32f5e0b3aef905b9ed0b179b953b3d7c7"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/type/zipball/75e2c2a32f5e0b3aef905b9ed0b179b953b3d7c7",
++                "reference": "75e2c2a32f5e0b3aef905b9ed0b179b953b3d7c7",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "require-dev": {
++                "phpunit/phpunit": "^9.5"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "3.2-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Collection of value objects that represent the types of the PHP type system",
++            "homepage": "https://github.com/sebastianbergmann/type",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/type/issues",
++                "source": "https://github.com/sebastianbergmann/type/tree/3.2.1"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2023-02-03T06:13:03+00:00"
++        },
++        {
++            "name": "sebastian/version",
++            "version": "3.0.2",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/sebastianbergmann/version.git",
++                "reference": "c6c1022351a901512170118436c764e473f6de8c"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/sebastianbergmann/version/zipball/c6c1022351a901512170118436c764e473f6de8c",
++                "reference": "c6c1022351a901512170118436c764e473f6de8c",
++                "shasum": ""
++            },
++            "require": {
++                "php": ">=7.3"
++            },
++            "type": "library",
++            "extra": {
++                "branch-alias": {
++                    "dev-master": "3.0-dev"
++                }
++            },
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Sebastian Bergmann",
++                    "email": "sebastian@phpunit.de",
++                    "role": "lead"
++                }
++            ],
++            "description": "Library that helps with managing the version number of Git-hosted PHP projects",
++            "homepage": "https://github.com/sebastianbergmann/version",
++            "support": {
++                "issues": "https://github.com/sebastianbergmann/version/issues",
++                "source": "https://github.com/sebastianbergmann/version/tree/3.0.2"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/sebastianbergmann",
++                    "type": "github"
++                }
++            ],
++            "time": "2020-09-28T06:39:44+00:00"
++        },
++        {
++            "name": "theseer/tokenizer",
++            "version": "1.3.1",
++            "source": {
++                "type": "git",
++                "url": "https://github.com/theseer/tokenizer.git",
++                "reference": "b7489ce515e168639d17feec34b8847c326b0b3c"
++            },
++            "dist": {
++                "type": "zip",
++                "url": "https://api.github.com/repos/theseer/tokenizer/zipball/b7489ce515e168639d17feec34b8847c326b0b3c",
++                "reference": "b7489ce515e168639d17feec34b8847c326b0b3c",
++                "shasum": ""
++            },
++            "require": {
++                "ext-dom": "*",
++                "ext-tokenizer": "*",
++                "ext-xmlwriter": "*",
++                "php": "^7.2 || ^8.0"
++            },
++            "type": "library",
++            "autoload": {
++                "classmap": [
++                    "src/"
++                ]
++            },
++            "notification-url": "https://packagist.org/downloads/",
++            "license": [
++                "BSD-3-Clause"
++            ],
++            "authors": [
++                {
++                    "name": "Arne Blankerts",
++                    "email": "arne@blankerts.de",
++                    "role": "Developer"
++                }
++            ],
++            "description": "A small library for converting tokenized PHP source code into XML and potentially other formats",
++            "support": {
++                "issues": "https://github.com/theseer/tokenizer/issues",
++                "source": "https://github.com/theseer/tokenizer/tree/1.3.1"
++            },
++            "funding": [
++                {
++                    "url": "https://github.com/theseer",
++                    "type": "github"
++                }
++            ],
++            "time": "2025-11-17T20:03:58+00:00"
++        }
++    ],
+     "aliases": [],
+     "minimum-stability": "stable",
+     "stability-flags": {},
+diff --git a/phpunit.xml b/phpunit.xml
+new file mode 100644
+index 0000000..e1dd228
+--- /dev/null
++++ b/phpunit.xml
+@@ -0,0 +1,24 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<phpunit
++        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
++        backupGlobals="false"
++        backupStaticAttributes="false"
++        bootstrap="tests/bootstrap.php"
++        colors="true"
++        convertErrorsToExceptions="true"
++        convertNoticesToExceptions="true"
++        convertWarningsToExceptions="true"
++        processIsolation="false"
++        stopOnFailure="false"
++        xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/9.3/phpunit.xsd">
++    <coverage>
++        <include>
++            <directory suffix=".php">src/</directory>
++        </include>
++    </coverage>
++    <testsuites>
++        <testsuite name="all">
++            <directory>./tests/</directory>
++        </testsuite>
++    </testsuites>
++</phpunit>
+diff --git a/tests/bootstrap.php b/tests/bootstrap.php
+new file mode 100644
+index 0000000..0595361
+--- /dev/null
++++ b/tests/bootstrap.php
+@@ -0,0 +1,5 @@
++<?php
++
++require_once __DIR__ . '/stubs/wp-classes.php';
++
++WP_Mock::bootstrap();
+
+From 9db7b6f960f34b3a2cb673fad2391a64b7616c2b Mon Sep 17 00:00:00 2001
+From: Brian Henry <BrianHenryIE@gmail.com>
+Date: Wed, 7 Oct 2026 03:45:16 -0700
+Subject: [PATCH 3/9] Add save/load tests for array, individual, and mixed
+ option storage
+
+Six tests drive the real REST GET/POST route callbacks for a page and
+assert where values are written and read back:
+
+- array storage (default): one update_option with every field
+- individual_options: one row per field, bools encoded '1'/'0',
+  plus an empty array option
+- mixed (option_name on one field): that row written separately and
+  excluded from the array option; on load the row wins over a stale
+  array value
+
+Adds minimal stubs for WP_Error, WP_User and the WP_REST_* classes
+that WP_Mock does not provide, loaded from the test bootstrap.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ tests/SaveLoadOptionsTest.php | 429 ++++++++++++++++++++++++++++++++++
+ tests/stubs/wp-classes.php    |  67 ++++++
+ 2 files changed, 496 insertions(+)
+ create mode 100644 tests/SaveLoadOptionsTest.php
+ create mode 100644 tests/stubs/wp-classes.php
+
+diff --git a/tests/SaveLoadOptionsTest.php b/tests/SaveLoadOptionsTest.php
+new file mode 100644
+index 0000000..5d5ae96
+--- /dev/null
++++ b/tests/SaveLoadOptionsTest.php
+@@ -0,0 +1,429 @@
++<?php
++/**
++ * Tests saving and loading options as a single array, as individual options, and as a single array with select option individually.
++ */
++
++namespace Wireframe;
++
++use WP_Mock\Functions;
++
++class SaveLoadOptionsTest extends \WP_Mock\Tools\TestCase
++{
++
++	/**
++	 * One tab, one section, four fields covering the storage behaviours
++	 * under test: text defaults, a `required` rule, color (the field given
++	 * an `option_name` in the mixed cases) and a toggle (bool encoding in
++	 * individual rows). Omitting `individual_options` saves as an array.
++	 */
++	protected array $config = [
++		'tabs' => [
++			[
++				'id'       => 'form',
++				'sections' => [
++					[
++						'id'     => 'content',
++						'fields' => [
++							[
++								'id'       => 'heading',
++								'type'     => 'text',
++								'default'  => 'Join the newsletter',
++								'required' => true,
++							],
++							[
++								'id'      => 'button_label',
++								'type'    => 'text',
++								'default' => 'Subscribe',
++							],
++							[
++								'id'      => 'accent_color',
++								'type'    => 'color',
++								'default' => '#3858e9',
++							],
++							[
++								'id'      => 'show_on_mobile',
++								'type'    => 'toggle',
++								'default' => true,
++							],
++						],
++					],
++				],
++			],
++		],
++	];
++
++	public function test_saving_as_array(): void {
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $this->config,
++		]);
++
++		$this->mockAdministrator();
++
++		// Nothing saved yet.
++		\WP_Mock::userFunction(
++			'get_option',
++			array(
++				'args'   => array( 'newsletter_signup_settings', array() ),
++				'return' => array(),
++			)
++		);
++
++		$payload = array(
++			'heading'        => 'Join our list',
++			'button_label'   => 'Sign up',
++			'accent_color'   => '#ff0000',
++			'show_on_mobile' => false,
++		);
++
++		// Every field lands in the single array option; no per-field rows.
++		\WP_Mock::userFunction(
++			'update_option',
++			array(
++				'times'  => 1,
++				'args'   => array( 'newsletter_signup_settings', $payload ),
++				'return' => true,
++			)
++		);
++
++		// Send a REST request purporting to be saving settings.
++		$response = $this->postSettings( 'newsletter-signup', 'default', $payload );
++
++		$this->assertInstanceOf( \WP_REST_Response::class, $response );
++		$this->assertTrue( $response->get_data()['success'] );
++	}
++
++	/**
++	 * Mock an administrator: the page capability check passes and the text
++	 * sanitizer passes values through unchanged.
++	 */
++	protected function mockAdministrator(): void {
++		\WP_Mock::userFunction( 'current_user_can', array( 'return' => true ) );
++		\WP_Mock::passthruFunction( 'sanitize_text_field' );
++	}
++
++	/**
++	 * Seed `get_option` with stored rows keyed by option name. Anything not
++	 * seeded returns the caller's default, i.e. "row does not exist".
++	 *
++	 * @param array<string, mixed> $stored Option name → stored value.
++	 */
++	protected function mockStoredOptions( array $stored ): void {
++		\WP_Mock::userFunction(
++			'get_option',
++			array(
++				'return' => fn( string $name, mixed $default = false ) => array_key_exists( $name, $stored ) ? $stored[ $name ] : $default,
++			)
++		);
++	}
++
++	/**
++	 * Register the REST routes and invoke the handler for a page, the same
++	 * way WP_REST_Server would dispatch a request.
++	 *
++	 * @param string                    $method  One of the WP_REST_Server method constants.
++	 * @param array<string, mixed>|null $payload JSON body of the request (POST only).
++	 */
++	protected function dispatchSettings( string $method, string $prefix, string $pageId, ?array $payload = null ): \WP_REST_Response|\WP_Error {
++		$routes = array();
++
++		\WP_Mock::userFunction(
++			'register_rest_route',
++			array(
++				'return' => function ( string $namespace, string $route, array $args ) use ( &$routes ): bool {
++					$routes[ $namespace . $route ] = $args;
++					return true;
++				},
++			)
++		);
++
++		\Wireframe\Rest\SettingsController::register();
++
++		$key = \Wireframe\App::restNamespace( $prefix ) . '/settings/' . $pageId;
++		$this->assertArrayHasKey( $key, $routes, 'REST route was not registered.' );
++
++		$endpoint = null;
++		foreach ( $routes[ $key ] as $candidate ) {
++			if ( $candidate['methods'] === $method ) {
++				$endpoint = $candidate;
++			}
++		}
++		$this->assertNotNull( $endpoint, "No {$method} handler registered for the settings route." );
++		$this->assertTrue( ( $endpoint['permission_callback'] )(), 'Permission check denied the request.' );
++
++		$request = new \WP_REST_Request( $method, $key );
++		if ( null !== $payload ) {
++			$request->set_body( (string) json_encode( $payload ) );
++		}
++
++		return ( $endpoint['callback'] )( $request );
++	}
++
++	/**
++	 * Simulate the settings UI saving a page.
++	 *
++	 * @param array<string, mixed> $payload JSON body of the request.
++	 */
++	protected function postSettings( string $prefix, string $pageId, array $payload ): \WP_REST_Response|\WP_Error {
++		return $this->dispatchSettings( \WP_REST_Server::CREATABLE, $prefix, $pageId, $payload );
++	}
++
++	/**
++	 * Simulate the settings UI loading a page; returns the resolved values.
++	 *
++	 * @return array<string, mixed>
++	 */
++	protected function getSettingsValues( string $prefix, string $pageId ): array {
++		$response = $this->dispatchSettings( \WP_REST_Server::READABLE, $prefix, $pageId );
++
++		$this->assertInstanceOf( \WP_REST_Response::class, $response );
++
++		return $response->get_data()['values'];
++	}
++
++	public function test_saving_as_all_individual_options(): void {
++
++		$config = $this->config;
++		$config['individual_options'] = true;
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++
++		// Nothing saved yet: the array option is empty and no individual
++		// row exists (get_option returns the caller's default).
++		\WP_Mock::userFunction(
++			'get_option',
++			array(
++				'return' => fn( string $name, mixed $default = false ) => $default,
++			)
++		);
++
++		$payload = array(
++			'heading'        => 'Join our list',
++			'button_label'   => 'Sign up',
++			'accent_color'   => '#ff0000',
++			'show_on_mobile' => false,
++		);
++
++		// Each field is written to its own wp_options row named after the
++		// field id. Booleans are stored as '1'/'0'.
++		$expected_rows = $payload;
++		$expected_rows['show_on_mobile'] = '0';
++
++		foreach ( $expected_rows as $option_name => $value ) {
++			\WP_Mock::userFunction(
++				'update_option',
++				array(
++					'times'  => 1,
++					'args'   => array( $option_name, $value ),
++					'return' => true,
++				)
++			);
++		}
++
++		// The array option is still written, but holds nothing.
++		\WP_Mock::userFunction(
++			'update_option',
++			array(
++				'times'  => 1,
++				'args'   => array( 'newsletter_signup_settings', array() ),
++				'return' => true,
++			)
++		);
++
++		$response = $this->postSettings( 'newsletter-signup', 'default', $payload );
++
++		$this->assertInstanceOf( \WP_REST_Response::class, $response );
++		$this->assertTrue( $response->get_data()['success'] );
++	}
++	public function test_saving_as_array_and_some_individual_options(): void {
++
++		// Only the accent color opts into its own row via `option_name`.
++		$config = $this->config;
++		$config['tabs'][0]['sections'][0]['fields'][2]['option_name'] = 'newsletter_accent_color';
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++
++		\WP_Mock::userFunction(
++			'get_option',
++			array(
++				'return' => fn( string $name, mixed $default = false ) => $default,
++			)
++		);
++
++		$payload = array(
++			'heading'        => 'Join our list',
++			'button_label'   => 'Sign up',
++			'accent_color'   => '#ff0000',
++			'show_on_mobile' => false,
++		);
++
++		// The individually configured field gets its own row.
++		\WP_Mock::userFunction(
++			'update_option',
++			array(
++				'times'  => 1,
++				'args'   => array( 'newsletter_accent_color', '#ff0000' ),
++				'return' => true,
++			)
++		);
++
++		// Everything else lands in the array option. Capture what was
++		// written so we can assert on its shape explicitly.
++		$saved_array = null;
++		\WP_Mock::userFunction(
++			'update_option',
++			array(
++				'times'  => 1,
++				'args'   => array( 'newsletter_signup_settings', Functions::type( 'array' ) ),
++				'return' => function ( string $name, array $value ) use ( &$saved_array ): bool {
++					$saved_array = $value;
++					return true;
++				},
++			)
++		);
++
++		$response = $this->postSettings( 'newsletter-signup', 'default', $payload );
++
++		$this->assertInstanceOf( \WP_REST_Response::class, $response );
++		$this->assertTrue( $response->get_data()['success'] );
++
++		$this->assertIsArray( $saved_array );
++		$this->assertArrayNotHasKey( 'accent_color', $saved_array );
++
++		$expected_array = $payload;
++		unset( $expected_array['accent_color'] );
++		$this->assertSame( $expected_array, $saved_array );
++	}
++	public function test_loading_array(): void {
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $this->config,
++		]);
++
++		$this->mockAdministrator();
++
++		// `heading` is deliberately absent so it falls back to its default.
++		$this->mockStoredOptions(
++			array(
++				'newsletter_signup_settings' => array(
++					'button_label'   => 'Sign up',
++					'accent_color'   => '#ff0000',
++					'show_on_mobile' => false,
++				),
++			)
++		);
++
++		$values = $this->getSettingsValues( 'newsletter-signup', 'default' );
++
++		$this->assertSame(
++			array(
++				'heading'        => 'Join the newsletter',
++				'button_label'   => 'Sign up',
++				'accent_color'   => '#ff0000',
++				'show_on_mobile' => false,
++			),
++			$values
++		);
++	}
++
++	public function test_loading_all_individual_options(): void {
++
++		$config = $this->config;
++		$config['individual_options'] = true;
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++
++		// Each field lives in its own row named after the field id. The
++		// array option is empty, `button_label` has no row (→ default) and
++		// the toggle row is the encoded string '0' (→ false).
++		$this->mockStoredOptions(
++			array(
++				'newsletter_signup_settings' => array(),
++				'heading'                    => 'Join our list',
++				'accent_color'               => '#ff0000',
++				'show_on_mobile'             => '0',
++			)
++		);
++
++		$values = $this->getSettingsValues( 'newsletter-signup', 'default' );
++
++		$this->assertSame(
++			array(
++				'heading'        => 'Join our list',
++				'button_label'   => 'Subscribe',
++				'accent_color'   => '#ff0000',
++				'show_on_mobile' => false,
++			),
++			$values
++		);
++	}
++
++	public function test_loading_array_and_some_individual_options(): void {
++
++		$config = $this->config;
++		$config['tabs'][0]['sections'][0]['fields'][2]['option_name'] = 'newsletter_accent_color';
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++
++		// The array option still carries a stale `accent_color` from before
++		// the field was moved to its own row; the row must win.
++		$this->mockStoredOptions(
++			array(
++				'newsletter_signup_settings' => array(
++					'heading'        => 'Join our list',
++					'button_label'   => 'Sign up',
++					'accent_color'   => '#000000',
++					'show_on_mobile' => true,
++				),
++				'newsletter_accent_color'    => '#ff0000',
++			)
++		);
++
++		$values = $this->getSettingsValues( 'newsletter-signup', 'default' );
++
++		$this->assertSame( '#ff0000', $values['accent_color'] );
++		$this->assertSame(
++			array(
++				'heading'        => 'Join our list',
++				'button_label'   => 'Sign up',
++				'accent_color'   => '#ff0000',
++				'show_on_mobile' => true,
++			),
++			$values
++		);
++	}
++}
+\ No newline at end of file
+diff --git a/tests/stubs/wp-classes.php b/tests/stubs/wp-classes.php
+new file mode 100644
+index 0000000..cb23944
+--- /dev/null
++++ b/tests/stubs/wp-classes.php
+@@ -0,0 +1,67 @@
++<?php
++/**
++ * Minimal stand-ins for WordPress core classes that WP_Mock does not provide.
++ *
++ * Only the members the framework actually touches are implemented.
++ */
++
++if (!class_exists('WP_Error')) {
++	class WP_Error {
++		public function __construct(
++			public string $code = '',
++			public string $message = '',
++			public mixed $data = ''
++		) {}
++
++		public function get_error_code(): string { return $this->code; }
++		public function get_error_message(): string { return $this->message; }
++		public function get_error_data(): mixed { return $this->data; }
++	}
++}
++
++if (!class_exists('WP_User')) {
++	class WP_User {
++		public function __construct(
++			public int $ID = 0,
++			public array $roles = []
++		) {}
++	}
++}
++
++if (!class_exists('WP_REST_Server')) {
++	class WP_REST_Server {
++		public const READABLE  = 'GET';
++		public const CREATABLE = 'POST';
++		public const EDITABLE  = 'POST, PUT, PATCH';
++		public const DELETABLE = 'DELETE';
++	}
++}
++
++if (!class_exists('WP_REST_Request')) {
++	class WP_REST_Request {
++		private ?array $json = null;
++
++		public function __construct(
++			public string $method = 'GET',
++			public string $route = '',
++			private array $params = []
++		) {}
++
++		public function set_body(string $body): void { $this->json = json_decode($body, true); }
++		public function get_json_params(): ?array { return $this->json; }
++		public function get_param(string $key): mixed { return $this->params[$key] ?? null; }
++		public function get_params(): array { return $this->params; }
++	}
++}
++
++if (!class_exists('WP_REST_Response')) {
++	class WP_REST_Response {
++		public function __construct(
++			private mixed $data = null,
++			private int $status = 200
++		) {}
++
++		public function get_data(): mixed { return $this->data; }
++		public function get_status(): int { return $this->status; }
++	}
++}
+
+From 35462b5d61865ce5ef8930eb8be5ea78efda20a6 Mon Sep 17 00:00:00 2001
+From: Brian Henry <BrianHenryIE@gmail.com>
+Date: Wed, 7 Oct 2026 04:02:09 -0700
+Subject: [PATCH 4/9] Test option_name is respected when individual_options is
+ enabled
+
+Save: the field's row is written under its option_name, never under
+the bare field id. Load: a row under option_name is read and a row
+under the bare id is ignored.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ tests/SaveLoadOptionsTest.php | 110 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 110 insertions(+)
+
+diff --git a/tests/SaveLoadOptionsTest.php b/tests/SaveLoadOptionsTest.php
+index 5d5ae96..8ce11a9 100644
+--- a/tests/SaveLoadOptionsTest.php
++++ b/tests/SaveLoadOptionsTest.php
+@@ -245,6 +245,76 @@ public function test_saving_as_all_individual_options(): void {
+ 		$this->assertInstanceOf( \WP_REST_Response::class, $response );
+ 		$this->assertTrue( $response->get_data()['success'] );
+ 	}
++
++	/**
++	 * With `individual_options` on, a field's explicit `option_name` is
++	 * used for its row instead of the field `id`.
++	 */
++	public function test_saving_all_individual_options_respects_option_name(): void {
++
++		$config = $this->config;
++		$config['individual_options'] = true;
++		$config['tabs'][0]['sections'][0]['fields'][2]['option_name'] = 'newsletter_accent_color';
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++		$this->mockStoredOptions( array() );
++
++		$payload = array(
++			'heading'        => 'Join our list',
++			'button_label'   => 'Sign up',
++			'accent_color'   => '#ff0000',
++			'show_on_mobile' => false,
++		);
++
++		$expected_rows = array(
++			'heading'                 => 'Join our list',
++			'button_label'            => 'Sign up',
++			'newsletter_accent_color' => '#ff0000',
++			'show_on_mobile'          => '0',
++		);
++
++		foreach ( $expected_rows as $option_name => $value ) {
++			\WP_Mock::userFunction(
++				'update_option',
++				array(
++					'times'  => 1,
++					'args'   => array( $option_name, $value ),
++					'return' => true,
++				)
++			);
++		}
++
++		// Never written under the field id.
++		\WP_Mock::userFunction(
++			'update_option',
++			array(
++				'times' => 0,
++				'args'  => array( 'accent_color', Functions::type( 'string' ) ),
++			)
++		);
++
++		\WP_Mock::userFunction(
++			'update_option',
++			array(
++				'times'  => 1,
++				'args'   => array( 'newsletter_signup_settings', array() ),
++				'return' => true,
++			)
++		);
++
++		$response = $this->postSettings( 'newsletter-signup', 'default', $payload );
++
++		$this->assertInstanceOf( \WP_REST_Response::class, $response );
++		$this->assertTrue( $response->get_data()['success'] );
++	}
++
+ 	public function test_saving_as_array_and_some_individual_options(): void {
+ 
+ 		// Only the accent color opts into its own row via `option_name`.
+@@ -385,6 +455,46 @@ public function test_loading_all_individual_options(): void {
+ 		);
+ 	}
+ 
++	public function test_loading_all_individual_options_respects_option_name(): void {
++
++		$config = $this->config;
++		$config['individual_options'] = true;
++		$config['tabs'][0]['sections'][0]['fields'][2]['option_name'] = 'newsletter_accent_color';
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++
++		// A row under the bare field id must be ignored; only the
++		// `option_name` row is read.
++		$this->mockStoredOptions(
++			array(
++				'newsletter_signup_settings' => array(),
++				'heading'                    => 'Join our list',
++				'accent_color'               => '#000000',
++				'newsletter_accent_color'    => '#ff0000',
++				'show_on_mobile'             => '0',
++			)
++		);
++
++		$values = $this->getSettingsValues( 'newsletter-signup', 'default' );
++
++		$this->assertSame(
++			array(
++				'heading'        => 'Join our list',
++				'button_label'   => 'Subscribe',
++				'accent_color'   => '#ff0000',
++				'show_on_mobile' => false,
++			),
++			$values
++		);
++	}
++
+ 	public function test_loading_array_and_some_individual_options(): void {
+ 
+ 		$config = $this->config;
+
+From d69e0790b83fb9cb64730420b66c6cf1ff47b674 Mon Sep 17 00:00:00 2001
+From: Brian Henry <BrianHenryIE@gmail.com>
+Date: Wed, 14 Oct 2026 12:17:05 -0700
+Subject: [PATCH 5/9] Don't store an empty settings array when all fields are
+ individual options
+
+When every field is saved to its own wp_options row (e.g. with
+`individual_options`), delete the page's array option instead of
+writing an empty array to it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01STpohN7f5jhRmVFBdDQN8m
+---
+ src/Settings.php              |  6 ++++++
+ tests/SaveLoadOptionsTest.php | 27 ++++++++++++++++++++++-----
+ 2 files changed, 28 insertions(+), 5 deletions(-)
+
+diff --git a/src/Settings.php b/src/Settings.php
+index 2d445d1..99fc3a4 100644
+--- a/src/Settings.php
++++ b/src/Settings.php
+@@ -531,6 +531,12 @@ private static function persist(string $optionKey, array $values): bool
+             }
+         }
+ 
++        // Nothing left for the array option (e.g. `individual_options`):
++        // don't leave an empty row behind.
++        if ($array === []) {
++            return delete_option($optionKey) || $changed;
++        }
++
+         return update_option($optionKey, $array) || $changed;
+     }
+ 
+diff --git a/tests/SaveLoadOptionsTest.php b/tests/SaveLoadOptionsTest.php
+index 8ce11a9..06061fb 100644
+--- a/tests/SaveLoadOptionsTest.php
++++ b/tests/SaveLoadOptionsTest.php
+@@ -230,13 +230,21 @@ public function test_saving_as_all_individual_options(): void {
+ 			);
+ 		}
+ 
+-		// The array option is still written, but holds nothing.
++		// No (empty) array option is stored: it is never written, and is
++		// deleted in case one was left over from array storage.
+ 		\WP_Mock::userFunction(
+ 			'update_option',
++			array(
++				'times' => 0,
++				'args'  => array( 'newsletter_signup_settings', Functions::type( 'array' ) ),
++			)
++		);
++		\WP_Mock::userFunction(
++			'delete_option',
+ 			array(
+ 				'times'  => 1,
+-				'args'   => array( 'newsletter_signup_settings', array() ),
+-				'return' => true,
++				'args'   => array( 'newsletter_signup_settings' ),
++				'return' => false,
+ 			)
+ 		);
+ 
+@@ -300,12 +308,21 @@ public function test_saving_all_individual_options_respects_option_name(): void
+ 			)
+ 		);
+ 
++		// No (empty) array option is stored: it is never written, and is
++		// deleted in case one was left over from array storage.
+ 		\WP_Mock::userFunction(
+ 			'update_option',
++			array(
++				'times' => 0,
++				'args'  => array( 'newsletter_signup_settings', Functions::type( 'array' ) ),
++			)
++		);
++		\WP_Mock::userFunction(
++			'delete_option',
+ 			array(
+ 				'times'  => 1,
+-				'args'   => array( 'newsletter_signup_settings', array() ),
+-				'return' => true,
++				'args'   => array( 'newsletter_signup_settings' ),
++				'return' => false,
+ 			)
+ 		);
+ 
+
+From 209c584915273ef72547310de1dac99c0fba1f47 Mon Sep 17 00:00:00 2001
+From: Brian Henry <BrianHenryIE@gmail.com>
+Date: Thu, 15 Oct 2026 15:25:31 -0700
+Subject: [PATCH 6/9] Persist condition-hidden fields stored in their own rows
+
+persist() skipped fields hidden by their conditions, so Settings::set(),
+update(), push(), increment() and dot-key forget() silently left
+individual rows unchanged while returning true. Array storage always
+persists, and the REST save path already preserves hidden fields'
+saved values via its merged final values, so the gate is removed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QDG7xFHGCGTjurut79PJ5N
+---
+ src/Settings.php              | 21 +++------------
+ tests/SaveLoadOptionsTest.php | 49 ++++++++++++++++++++++++++++++++++-
+ 2 files changed, 52 insertions(+), 18 deletions(-)
+
+diff --git a/src/Settings.php b/src/Settings.php
+index 99fc3a4..0c1c548 100644
+--- a/src/Settings.php
++++ b/src/Settings.php
+@@ -5,7 +5,6 @@
+ namespace Wireframe;
+ 
+ use Wireframe\Framework\ConfigLoader;
+-use Wireframe\Framework\Conditions;
+ use Wireframe\Framework\Fields\FieldRegistry;
+ use Wireframe\Framework\Fields\ToggleField;
+ 
+@@ -497,8 +496,9 @@ private static function overlayIndividual(string $optionKey, array $saved): arra
+      * Split individual fields out of the values array into their own rows,
+      * then write the remainder to the array option.
+      *
+-     * Condition-hidden fields are never written (nor deleted), mirroring
+-     * the array-merge preservation semantics of the REST save path.
++     * Every field present in $values is written regardless of condition
++     * visibility, matching array storage. The REST save path already
++     * preserves hidden fields' stored values via its merged final values.
+      */
+     private static function persist(string $optionKey, array $values): bool
+     {
+@@ -508,26 +508,13 @@ private static function persist(string $optionKey, array $values): bool
+             return update_option($optionKey, $values);
+         }
+ 
+-        $configSlug = App::configSlugForOptionKey($optionKey);
+-        $visibility = Conditions::visibilityMap(ConfigLoader::flatFields($configSlug), $values);
+-
+         $array   = $values;
+         $changed = false;
+ 
+         foreach ($map as $fieldId => $row) {
+-            $visible = $visibility[$fieldId] ?? true;
+-
+-            if ($visible && array_key_exists($fieldId, $array)) {
++            if (array_key_exists($fieldId, $array)) {
+                 $changed = update_option($row['option'], self::encodeRow($array[$fieldId])) || $changed;
+                 unset($array[$fieldId]);
+-                continue;
+-            }
+-
+-            // Hidden (or absent): if a row already exists it stays
+-            // authoritative, so drop the stale array copy; otherwise keep
+-            // any legacy array value until the field becomes visible.
+-            if (self::rowExists($row['option'])) {
+-                unset($array[$fieldId]);
+             }
+         }
+ 
+diff --git a/tests/SaveLoadOptionsTest.php b/tests/SaveLoadOptionsTest.php
+index 06061fb..3adca2d 100644
+--- a/tests/SaveLoadOptionsTest.php
++++ b/tests/SaveLoadOptionsTest.php
+@@ -553,4 +553,51 @@ public function test_loading_array_and_some_individual_options(): void {
+ 			$values
+ 		);
+ 	}
+-}
+\ No newline at end of file
++
++	/**
++	 * A field stored in its own row is still written by the Settings API
++	 * while its conditions hide it, matching array storage.
++	 */
++	public function test_setting_condition_hidden_individual_option(): void {
++
++		$config = $this->config;
++		$config['individual_options'] = true;
++		$config['tabs'][0]['sections'][0]['fields'][1]['conditions'] = array(
++			'all' => array( array( 'field' => 'show_on_mobile', 'operator' => 'truthy' ) ),
++		);
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++
++		// `show_on_mobile` is off, so `button_label` is hidden.
++		$this->mockStoredOptions(
++			array(
++				'button_label'   => 'Sign up',
++				'show_on_mobile' => '0',
++			)
++		);
++
++		$written = array();
++		\WP_Mock::userFunction(
++			'update_option',
++			array(
++				'return' => function ( string $name, mixed $value ) use ( &$written ): bool {
++					$written[ $name ] = $value;
++					return true;
++				},
++			)
++		);
++		\WP_Mock::userFunction( 'delete_option', array( 'return' => false ) );
++
++		$this->assertTrue( \Wireframe\Settings::set( 'newsletter_signup_settings', 'button_label', 'Subscribe now' ) );
++
++		$this->assertArrayHasKey( 'button_label', $written );
++		$this->assertSame( 'Subscribe now', $written['button_label'] );
++	}
++}
+
+From 68ee5c1725e960d16e0800746399036f6969545a Mon Sep 17 00:00:00 2001
+From: Brian Henry <BrianHenryIE@gmail.com>
+Date: Thu, 15 Oct 2026 15:28:29 -0700
+Subject: [PATCH 7/9] Flag duplicate wp_options row names under WP_DEBUG
+
+Two fields (across all booted pages) resolving to the same option name,
+or a field resolving to another page's option_key, would silently share
+one row. Settings::optionNameCollisions() finds these, and under
+WP_DEBUG each is reported via _doing_it_wrong() on wp_loaded, once every
+plugin has booted (and late enough not to freeze the field_types filter).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QDG7xFHGCGTjurut79PJ5N
+---
+ .../individual-option-storage.mdx             |   2 +-
+ src/Plugin.php                                |   1 +
+ src/Settings.php                              |  47 +++++++
+ tests/OptionNameCollisionsTest.php            | 126 ++++++++++++++++++
+ 4 files changed, 175 insertions(+), 1 deletion(-)
+ create mode 100644 tests/OptionNameCollisionsTest.php
+
+diff --git a/docs/src/content/docs/configuration/individual-option-storage.mdx b/docs/src/content/docs/configuration/individual-option-storage.mdx
+index 1dcf79e..9bbd79f 100644
+--- a/docs/src/content/docs/configuration/individual-option-storage.mdx
++++ b/docs/src/content/docs/configuration/individual-option-storage.mdx
+@@ -29,7 +29,7 @@ With `individual_options` each row is named after the raw field `id` — useful
+ - **Booleans** (`toggle`, `checkbox`) are stored as `'1'` / `'0'` in the row (a raw `false` can't round-trip through `update_option()`), but `Settings::get()` / `Settings::bool()` and the settings page always give you a real `bool`. Third-party code reading the row directly gets `'1'` / `'0'`.
+ - **Arrays** (repeaters, checkboxes, multi-selects) are stored serialized in the single row, exactly as `update_option()` normally handles arrays.
+ - **Reset** deletes the individual rows along with the settings array; condition-hidden fields keep their stored rows on save, same as array storage.
+-- **Naming is your responsibility** — pick option names that won't collide with other plugins (a name equal to the page's own option key is ignored).
++- **Naming is your responsibility** — pick option names that won't collide with other plugins (a name equal to the page's own option key is ignored). With `WP_DEBUG` on, a `_doing_it_wrong()` notice flags any row claimed by two fields, or by a field and another page's `option_key`, across every booted page.
+ 
+ Other plugins and WP-CLI can then work with the value directly:
+ 
+diff --git a/src/Plugin.php b/src/Plugin.php
+index 85b4e58..8f7e094 100644
+--- a/src/Plugin.php
++++ b/src/Plugin.php
+@@ -53,6 +53,7 @@ private function registerHooks(): void
+         // Surface config authoring mistakes during development only.
+         if (defined('WP_DEBUG') && WP_DEBUG) {
+             add_action('admin_notices', [ConfigValidator::class, 'adminNotice']);
++            add_action('wp_loaded', [Settings::class, 'reportOptionNameCollisions']);
+         }
+     }
+ 
+diff --git a/src/Settings.php b/src/Settings.php
+index 0c1c548..674ed78 100644
+--- a/src/Settings.php
++++ b/src/Settings.php
+@@ -417,6 +417,53 @@ public static function resetFieldsFor(string $optionKey, array $fieldIds): bool
+         return update_option($optionKey, $saved) || $changed;
+     }
+ 
++    /**
++     * Find wp_options rows claimed by more than one owner across all booted
++     * pages: two individually stored fields resolving to the same row, or a
++     * field resolving to another page's `option_key`.
++     *
++     * Two plugins both using `individual_options` with an `enabled` field
++     * would otherwise silently share one row.
++     *
++     * @return list<string> One description per contested row.
++     */
++    public static function optionNameCollisions(): array
++    {
++        $owners = [];
++
++        foreach (App::pages() as $page) {
++            $owners[$page['option_key']] ??= ["settings array of page \"{$page['menu_slug']}\""];
++        }
++
++        foreach (App::pages() as $page) {
++            foreach (self::individualFieldMap($page['option_key'], $page['config']) as $fieldId => $row) {
++                $owners[$row['option']][] = "field \"{$fieldId}\" on page \"{$page['menu_slug']}\"";
++            }
++        }
++
++        $collisions = [];
++
++        foreach ($owners as $optionName => $claimants) {
++            if (count($claimants) > 1) {
++                $collisions[] = "wp_options row \"{$optionName}\" is used by the " . implode(', and the ', $claimants) . '.';
++            }
++        }
++
++        return $collisions;
++    }
++
++    /**
++     * Flag each colliding row name via _doing_it_wrong().
++     *
++     * Hooked on `wp_loaded` under WP_DEBUG, once every plugin has booted.
++     */
++    public static function reportOptionNameCollisions(): void
++    {
++        foreach (self::optionNameCollisions() as $collision) {
++            _doing_it_wrong(App::class . '::boot', esc_html($collision), '1.2.0');
++        }
++    }
++
+     // ─── Individual option storage internals ─────────
+ 
+     /**
+diff --git a/tests/OptionNameCollisionsTest.php b/tests/OptionNameCollisionsTest.php
+new file mode 100644
+index 0000000..a997036
+--- /dev/null
++++ b/tests/OptionNameCollisionsTest.php
+@@ -0,0 +1,126 @@
++<?php
++/**
++ * Tests detection of wp_options rows claimed by more than one field or page.
++ */
++
++namespace Wireframe;
++
++class OptionNameCollisionsTest extends \WP_Mock\Tools\TestCase
++{
++
++	public function setUp(): void {
++		parent::setUp();
++
++		// App keeps booted pages in static state; start each test empty.
++		foreach ( array( 'pages', 'optionKeyToConfig' ) as $property ) {
++			$reflection = new \ReflectionProperty( App::class, $property );
++			$reflection->setAccessible( true );
++			$reflection->setValue( null, array() );
++		}
++	}
++
++	/**
++	 * Boot a single-page plugin whose config holds the given fields.
++	 *
++	 * @param array<int, array<string, mixed>> $fields
++	 * @param array<string, mixed>             $root   Extra root config keys.
++	 */
++	protected function bootPlugin( string $prefix, array $fields, array $root = array() ): void {
++		App::boot([
++			'prefix' => $prefix,
++			'config' => $root + array( 'fields' => $fields ),
++		]);
++	}
++
++	public function test_no_collisions(): void {
++
++		$this->bootPlugin( 'plugin-a', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ), array( 'individual_options' => true ) );
++		$this->bootPlugin( 'plugin-b', array( array( 'id' => 'enabled', 'type' => 'toggle', 'option_name' => 'plugin_b_enabled' ) ) );
++
++		$this->assertSame( array(), Settings::optionNameCollisions() );
++	}
++
++	/**
++	 * Array-stored fields share their page's array option, not a row
++	 * namespace, so the same field id on two pages is fine.
++	 */
++	public function test_same_field_id_in_array_storage_is_not_a_collision(): void {
++
++		$this->bootPlugin( 'plugin-a', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ) );
++		$this->bootPlugin( 'plugin-b', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ) );
++
++		$this->assertSame( array(), Settings::optionNameCollisions() );
++	}
++
++	public function test_two_plugins_with_the_same_individual_field_id(): void {
++
++		$this->bootPlugin( 'plugin-a', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ), array( 'individual_options' => true ) );
++		$this->bootPlugin( 'plugin-b', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ), array( 'individual_options' => true ) );
++
++		$this->assertSame(
++			array( 'wp_options row "enabled" is used by the field "enabled" on page "plugin-a", and the field "enabled" on page "plugin-b".' ),
++			Settings::optionNameCollisions()
++		);
++	}
++
++	public function test_explicit_option_name_matching_another_fields_row(): void {
++
++		$this->bootPlugin( 'plugin-a', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ), array( 'individual_options' => true ) );
++		$this->bootPlugin( 'plugin-b', array( array( 'id' => 'active', 'type' => 'toggle', 'option_name' => 'enabled' ) ) );
++
++		$this->assertSame(
++			array( 'wp_options row "enabled" is used by the field "enabled" on page "plugin-a", and the field "active" on page "plugin-b".' ),
++			Settings::optionNameCollisions()
++		);
++	}
++
++	public function test_two_fields_on_one_page_with_the_same_option_name(): void {
++
++		$this->bootPlugin(
++			'plugin-a',
++			array(
++				array( 'id' => 'first', 'type' => 'text', 'option_name' => 'shared_row' ),
++				array( 'id' => 'second', 'type' => 'text', 'option_name' => 'shared_row' ),
++			)
++		);
++
++		$this->assertSame(
++			array( 'wp_options row "shared_row" is used by the field "first" on page "plugin-a", and the field "second" on page "plugin-a".' ),
++			Settings::optionNameCollisions()
++		);
++	}
++
++	public function test_field_resolving_to_another_pages_option_key(): void {
++
++		$this->bootPlugin( 'plugin-a', array( array( 'id' => 'title', 'type' => 'text' ) ) );
++		$this->bootPlugin( 'plugin-b', array( array( 'id' => 'plugin_a_settings', 'type' => 'text' ) ), array( 'individual_options' => true ) );
++
++		$this->assertSame(
++			array( 'wp_options row "plugin_a_settings" is used by the settings array of page "plugin-a", and the field "plugin_a_settings" on page "plugin-b".' ),
++			Settings::optionNameCollisions()
++		);
++	}
++
++	public function test_collisions_are_reported_with_doing_it_wrong(): void {
++
++		$this->bootPlugin( 'plugin-a', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ), array( 'individual_options' => true ) );
++		$this->bootPlugin( 'plugin-b', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ), array( 'individual_options' => true ) );
++
++		\WP_Mock::passthruFunction( 'esc_html' );
++		\WP_Mock::userFunction(
++			'_doing_it_wrong',
++			array(
++				'times' => 1,
++				'args'  => array(
++					'Wireframe\App::boot',
++					'wp_options row "enabled" is used by the field "enabled" on page "plugin-a", and the field "enabled" on page "plugin-b".',
++					'1.2.0',
++				),
++			)
++		);
++
++		Settings::reportOptionNameCollisions();
++
++		$this->assertConditionsMet();
++	}
++}
+
+From 7ed701e5099d8f28bb31bc384d27537944404ff6 Mon Sep 17 00:00:00 2001
+From: Brian Henry <BrianHenryIE@gmail.com>
+Date: Thu, 15 Oct 2026 15:30:37 -0700
+Subject: [PATCH 8/9] Add optional option_prefix for individually stored fields
+
+A root `option_prefix` (default '') is prepended to every row name
+derived from a field id via `individual_options`. An explicit per-field
+`option_name` is still used exactly as written. README notes that
+changing the prefix (or moving fields back out of their rows) after data
+is saved orphans existing rows.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QDG7xFHGCGTjurut79PJ5N
+---
+ .../docs/configuration/config-structure.mdx   |   1 +
+ .../individual-option-storage.mdx             |  16 ++
+ src/Framework/ConfigLoader.php                |  11 ++
+ src/Settings.php                              |  12 +-
+ tests/OptionNameCollisionsTest.php            |   8 +
+ tests/SaveLoadOptionsTest.php                 | 150 ++++++++++++++++++
+ 6 files changed, 194 insertions(+), 4 deletions(-)
+
+diff --git a/docs/src/content/docs/configuration/config-structure.mdx b/docs/src/content/docs/configuration/config-structure.mdx
+index def518f..b63ce92 100644
+--- a/docs/src/content/docs/configuration/config-structure.mdx
++++ b/docs/src/content/docs/configuration/config-structure.mdx
+@@ -17,6 +17,7 @@ return [
+     'subtitle' => 'A short description',     // Optional. Shown below the title.
+     'header_actions' => [ /* … */ ],         // Optional. Buttons beside Save / Reset.
+     'individual_options' => false,           // Optional. Store every field in its own wp_options row.
++    'option_prefix'  => '',                  // Optional. Prefix for rows named after field ids.
+     'tabs'     => [
+         [
+             'id'       => 'tab_id',
+diff --git a/docs/src/content/docs/configuration/individual-option-storage.mdx b/docs/src/content/docs/configuration/individual-option-storage.mdx
+index 9bbd79f..5a7b2d5 100644
+--- a/docs/src/content/docs/configuration/individual-option-storage.mdx
++++ b/docs/src/content/docs/configuration/individual-option-storage.mdx
+@@ -5,6 +5,8 @@ sidebar:
+   order: 5
+ ---
+ 
++import { Aside } from '@astrojs/starlight/components';
++
+ By default all fields on a page are saved together in a single `wp_options` array, named by the boot `option_key` (`{prefix}_settings` if unset). To store a field in its own row — handy when integrating with existing code that already calls `get_option()` / `update_option()`, or for easier WP-CLI and `pre_option_*` filter access — give it an `option_name`:
+ 
+ ```php
+@@ -23,6 +25,20 @@ return [
+ 
+ With `individual_options` each row is named after the raw field `id` — useful when the options already exist in the database and don't share a naming convention; just make each field's `id` match its existing option name. A per-field `option_name` always wins over the root key, so exceptions stay easy.
+ 
++To namespace the generated row names, add an `option_prefix` (default `''`). It's prepended to every name derived from a field `id`; an explicit per-field `option_name` is still used exactly as written:
++
++```php
++return [
++    'individual_options' => true,
++    'option_prefix'      => 'my_plugin_',  // field 'app_name' → option 'my_plugin_app_name'
++    'fields'             => [ /* ... */ ],
++];
++```
++
++<Aside type="caution" title="Set these before your first release">
++Moving a field *into* its own row is safe (the legacy array value is migrated on the next save, see below), but changing `option_prefix` or a field's `option_name`, or turning `individual_options` / `option_name` back off, after data has been saved orphans the existing rows: the settings fall back to their defaults unless you migrate the rows yourself.
++</Aside>
++
+ ## How it behaves
+ 
+ - **Reads fall back gracefully**: individual row → legacy value in the settings array → field `default`. Adding `option_name` to an already-deployed field just works; the first save migrates the legacy array entry into its own row.
+diff --git a/src/Framework/ConfigLoader.php b/src/Framework/ConfigLoader.php
+index 56a823d..e7633ed 100644
+--- a/src/Framework/ConfigLoader.php
++++ b/src/Framework/ConfigLoader.php
+@@ -129,6 +129,16 @@ public static function individualOptions(string $slug = 'settings'): bool
+         return !empty(self::load($slug)['individual_options']);
+     }
+ 
++    /**
++     * Prefix prepended to the row name of every field stored individually
++     * under its raw `id` (via `individual_options`). Fields with an explicit
++     * `option_name` are not prefixed. Defaults to '' (raw ids).
++     */
++    public static function optionPrefix(string $slug = 'settings'): string
++    {
++        return self::load($slug)['option_prefix'] ?? '';
++    }
++
+     /**
+      * Clear all cached configs.
+      */
+@@ -154,6 +164,7 @@ private static function normalize(array $raw): array
+             'subtitle'           => $raw['subtitle'] ?? '',
+             'header_actions'     => array_values(array_filter((array) ($raw['header_actions'] ?? []), 'is_array')),
+             'individual_options' => !empty($raw['individual_options']),
++            'option_prefix'      => is_string($raw['option_prefix'] ?? null) ? $raw['option_prefix'] : '',
+         ];
+ 
+         // Format 1: Fields only — wrap in default section + default tab.
+diff --git a/src/Settings.php b/src/Settings.php
+index 674ed78..4d853f7 100644
+--- a/src/Settings.php
++++ b/src/Settings.php
+@@ -471,7 +471,7 @@ public static function reportOptionNameCollisions(): void
+      *
+      * A field is stored individually when it declares a non-empty
+      * `option_name`, or when the config sets `individual_options` at the
+-     * root (row name = raw field `id`). Repeater subfields and stateless
++     * root (row name = `option_prefix` + raw field `id`). Repeater subfields and stateless
+      * field types are never stored individually, and a name colliding with
+      * the page's own option key is ignored.
+      *
+@@ -481,6 +481,7 @@ private static function individualFieldMap(string $optionKey, ?string $configSlu
+     {
+         $configSlug ??= App::configSlugForOptionKey($optionKey);
+         $individual  = ConfigLoader::individualOptions($configSlug);
++        $prefix      = ConfigLoader::optionPrefix($configSlug);
+         $registry    = FieldRegistry::instance();
+         $map         = [];
+ 
+@@ -489,7 +490,7 @@ private static function individualFieldMap(string $optionKey, ?string $configSlu
+                 continue;
+             }
+ 
+-            $optionName = self::optionNameFor($fieldConfig, $individual);
++            $optionName = self::optionNameFor($fieldConfig, $individual, $prefix);
+ 
+             if ($optionName === null || $optionName === $optionKey) {
+                 continue;
+@@ -509,8 +510,11 @@ private static function individualFieldMap(string $optionKey, ?string $configSlu
+ 
+     /**
+      * Resolve the wp_options row name for a field, or null for array storage.
++     *
++     * An explicit `option_name` is used exactly as written; `$prefix` only
++     * applies to names derived from the field `id`.
+      */
+-    private static function optionNameFor(array $fieldConfig, bool $individual): ?string
++    private static function optionNameFor(array $fieldConfig, bool $individual, string $prefix): ?string
+     {
+         $explicit = $fieldConfig['option_name'] ?? null;
+ 
+@@ -519,7 +523,7 @@ private static function optionNameFor(array $fieldConfig, bool $individual): ?st
+         }
+ 
+         if ($individual && ($fieldConfig['id'] ?? '') !== '') {
+-            return $fieldConfig['id'];
++            return $prefix . $fieldConfig['id'];
+         }
+ 
+         return null;
+diff --git a/tests/OptionNameCollisionsTest.php b/tests/OptionNameCollisionsTest.php
+index a997036..5d76964 100644
+--- a/tests/OptionNameCollisionsTest.php
++++ b/tests/OptionNameCollisionsTest.php
+@@ -123,4 +123,12 @@ public function test_collisions_are_reported_with_doing_it_wrong(): void {
+ 
+ 		$this->assertConditionsMet();
+ 	}
++
++	public function test_option_prefix_keeps_the_same_field_id_apart(): void {
++
++		$this->bootPlugin( 'plugin-a', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ), array( 'individual_options' => true, 'option_prefix' => 'plugin_a_' ) );
++		$this->bootPlugin( 'plugin-b', array( array( 'id' => 'enabled', 'type' => 'toggle' ) ), array( 'individual_options' => true, 'option_prefix' => 'plugin_b_' ) );
++
++		$this->assertSame( array(), Settings::optionNameCollisions() );
++	}
+ }
+diff --git a/tests/SaveLoadOptionsTest.php b/tests/SaveLoadOptionsTest.php
+index 3adca2d..a92d134 100644
+--- a/tests/SaveLoadOptionsTest.php
++++ b/tests/SaveLoadOptionsTest.php
+@@ -600,4 +600,154 @@ public function test_setting_condition_hidden_individual_option(): void {
+ 		$this->assertArrayHasKey( 'button_label', $written );
+ 		$this->assertSame( 'Subscribe now', $written['button_label'] );
+ 	}
++
++	/**
++	 * `option_prefix` is prepended to rows named after a field id; an
++	 * explicit `option_name` is used exactly as written.
++	 */
++	public function test_saving_individual_options_with_option_prefix(): void {
++
++		$config = $this->config;
++		$config['individual_options'] = true;
++		$config['option_prefix'] = 'newsletter_';
++		$config['tabs'][0]['sections'][0]['fields'][2]['option_name'] = 'brand_accent_color';
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++		$this->mockStoredOptions( array() );
++
++		$written = array();
++		\WP_Mock::userFunction(
++			'update_option',
++			array(
++				'return' => function ( string $name, mixed $value ) use ( &$written ): bool {
++					$written[ $name ] = $value;
++					return true;
++				},
++			)
++		);
++		\WP_Mock::userFunction( 'delete_option', array( 'return' => false ) );
++
++		$response = $this->postSettings(
++			'newsletter-signup',
++			'default',
++			array(
++				'heading'        => 'Join our list',
++				'button_label'   => 'Sign up',
++				'accent_color'   => '#ff0000',
++				'show_on_mobile' => false,
++			)
++		);
++
++		$this->assertInstanceOf( \WP_REST_Response::class, $response );
++		$this->assertTrue( $response->get_data()['success'] );
++
++		$this->assertSame(
++			array(
++				'newsletter_heading'        => 'Join our list',
++				'newsletter_button_label'   => 'Sign up',
++				'brand_accent_color'        => '#ff0000',
++				'newsletter_show_on_mobile' => '0',
++			),
++			$written
++		);
++	}
++
++	public function test_loading_individual_options_with_option_prefix(): void {
++
++		$config = $this->config;
++		$config['individual_options'] = true;
++		$config['option_prefix'] = 'newsletter_';
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++
++		// Unprefixed rows must be ignored.
++		$this->mockStoredOptions(
++			array(
++				'heading'                   => 'Ignored',
++				'newsletter_heading'        => 'Join our list',
++				'newsletter_show_on_mobile' => '0',
++			)
++		);
++
++		$values = $this->getSettingsValues( 'newsletter-signup', 'default' );
++
++		$this->assertSame(
++			array(
++				'heading'        => 'Join our list',
++				'button_label'   => 'Subscribe',
++				'accent_color'   => '#3858e9',
++				'show_on_mobile' => false,
++			),
++			$values
++		);
++	}
++
++	/**
++	 * Without `individual_options`, `option_prefix` changes nothing: fields
++	 * stay in the array and an explicit `option_name` is not prefixed.
++	 */
++	public function test_option_prefix_without_individual_options(): void {
++
++		$config = $this->config;
++		$config['option_prefix'] = 'newsletter_';
++		$config['tabs'][0]['sections'][0]['fields'][2]['option_name'] = 'brand_accent_color';
++
++		\Wireframe\App::boot([
++			'prefix'     => 'newsletter-signup',
++			'page_title' => 'Newsletter Signup',
++			'option_key' => 'newsletter_signup_settings',
++			'config'     => $config,
++		]);
++
++		$this->mockAdministrator();
++		$this->mockStoredOptions( array() );
++
++		$written = array();
++		\WP_Mock::userFunction(
++			'update_option',
++			array(
++				'return' => function ( string $name, mixed $value ) use ( &$written ): bool {
++					$written[ $name ] = $value;
++					return true;
++				},
++			)
++		);
++
++		$this->postSettings(
++			'newsletter-signup',
++			'default',
++			array(
++				'heading'        => 'Join our list',
++				'button_label'   => 'Sign up',
++				'accent_color'   => '#ff0000',
++				'show_on_mobile' => false,
++			)
++		);
++
++		$this->assertSame(
++			array(
++				'brand_accent_color'         => '#ff0000',
++				'newsletter_signup_settings' => array(
++					'heading'        => 'Join our list',
++					'button_label'   => 'Sign up',
++					'show_on_mobile' => false,
++				),
++			),
++			$written
++		);
++	}
+ }
+
+From b2f6b3cce2d759e5d1cebfa7dce595dad335d0fd Mon Sep 17 00:00:00 2001
+From: Brian Henry <BrianHenryIE@gmail.com>
+Date: Thu, 15 Oct 2026 15:54:52 -0700
+Subject: [PATCH 9/9] Add option_name, individual_options and option_prefix to
+ config schema
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MjDKkSUcTdxiLHA7BsYigv
+---
+ schema/config.schema.json | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/schema/config.schema.json b/schema/config.schema.json
+index 219fcaf..5c42e7c 100644
+--- a/schema/config.schema.json
++++ b/schema/config.schema.json
+@@ -13,6 +13,16 @@
+       "type": "string",
+       "description": "Optional page subtitle rendered under the title."
+     },
++    "individual_options": {
++      "type": "boolean",
++      "default": false,
++      "description": "Store every field in its own wp_options row, named `option_prefix` + the field `id`, instead of one array under the page's `option_key`. A field's own `option_name` still takes precedence. Set before first release: toggling it after data is saved orphans existing rows."
++    },
++    "option_prefix": {
++      "type": "string",
++      "default": "",
++      "description": "Prepended to the row name of every field stored via `individual_options`. Explicit per-field `option_name` values are used exactly as written. Set before first release: changing it after data is saved orphans existing rows."
++    },
+     "header_actions": {
+       "type": "array",
+       "description": "Buttons rendered in the page header next to Save/Reset. With `href` a button is a link; without, it POSTs the form values to the `{prefix}/header_action/{pageId}/{id}` filter.",
+@@ -114,6 +124,11 @@
+         },
+         "access": { "$ref": "#/$defs/access" },
+         "conditions": { "$ref": "#/$defs/conditionNode" },
++        "option_name": {
++          "type": "string",
++          "minLength": 1,
++          "description": "Store this field in its own wp_options row with this exact name, instead of in the page's `option_key` array. Not prefixed by `option_prefix`."
++        },
+         "args": {
+           "type": "object",
+           "description": "Type-specific options. Keys vary by `type`; see the per-type constraints."

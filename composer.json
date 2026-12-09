@@ -149,7 +149,7 @@
     },
     "patches": {
       "tdrayson/wp-wireframe": {
-        "Add individual_options storage (tdrayson/wp-wireframe#40)": "https://github.com/tdrayson/wp-wireframe/pull/40.patch"
+        "Add individual_options storage (tdrayson/wp-wireframe#40)": "patches/tdrayson-wp-wireframe-pr-40.patch"
       }
     }
   },
