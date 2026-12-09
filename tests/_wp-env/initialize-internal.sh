@@ -30,20 +30,27 @@ fi
 echo "Maybe update WordPress core database"
 wp core update-db
 
-echo "wp plugin activate --all"
-wp plugin activate --all
-
+# These plugins must never be activated, rather than activated and then deactivated. On a new site
+# `wp plugin deactivate` silently does nothing: it fires `admin_init`, where plugins activated moments
+# earlier (GiveWP, for one) redirect to their onboarding screen and exit, so the command prints
+# nothing, exits 0 and leaves the plugin active.
+#
 # wp-super-cache serves stale pages, which breaks the autologin E2E assertions.
-echo "Deactivating wp-super-cache because its caching breaks assertions."
-wp plugin deactivate wp-super-cache
+EXCLUDED_PLUGINS="wp-super-cache"
 
 # Query Monitor reports each PHP error in a response header. On a new PHP version the other plugins'
 # deprecation notices push REST responses past Node's 16 KB header limit, and Playwright's requests
 # fail with "Parse Error: Header overflow". It stays active locally, where it is useful for browsing.
 if [ "$MODE" = "ci" ]; then
-  echo "Deactivating query-monitor in CI because its PHP error headers can overflow REST responses."
-  wp plugin deactivate query-monitor
+  EXCLUDED_PLUGINS="$EXCLUDED_PLUGINS,query-monitor"
 fi
+
+echo "wp plugin activate --all --exclude=$EXCLUDED_PLUGINS"
+wp plugin activate --all --exclude="$EXCLUDED_PLUGINS"
+
+# For a site made before wp-super-cache was excluded above.
+echo "Deactivating wp-super-cache because its caching breaks assertions."
+wp plugin deactivate wp-super-cache
 
 echo "Set up pretty permalinks for REST API."
 wp rewrite structure /%year%/%monthnum%/%postname%/ --hard;
