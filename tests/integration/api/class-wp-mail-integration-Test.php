@@ -157,7 +157,7 @@ class WP_Mail_2_Integration_Test extends \BrianHenryIE\WP_Autologin_URLs\WPUnit_
 			return array( '/^subject\d{3}$/' );
 		};
 
-		add_filter( 'autologin_urls_disallowed_subject_regexes', $autologin_urls_disallowed_subjects_regexes_filter, 10, 3 );
+		add_filter( 'bh_wp_autologin_urls_disallowed_subject_regexes', $autologin_urls_disallowed_subjects_regexes_filter, 10, 3 );
 
 		wp_mail( $to, $subject, $message );
 

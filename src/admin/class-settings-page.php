@@ -131,8 +131,8 @@ class Settings_Page {
 	 */
 	protected function get_filters(): array {
 		return array(
-			'autologin_urls_for_users'                   => __( 'Whether to add autologin codes to the URLs in an email to a user. Administrators are excluded unless enabled above. Passed the user and the wp_mail() arguments.', 'bh-wp-autologin-urls' ),
-			'autologin_urls_disallowed_subject_regexes'  => __( 'The regular expressions matching the subjects of emails which should not have autologin codes added. Passed the user and the wp_mail() arguments.', 'bh-wp-autologin-urls' ),
+			'bh_wp_autologin_urls_for_users'             => __( 'Whether to add autologin codes to the URLs in an email to a user. Administrators are excluded unless enabled above. Passed the user and the wp_mail() arguments.', 'bh-wp-autologin-urls' ),
+			'bh_wp_autologin_urls_disallowed_subject_regexes' => __( 'The regular expressions matching the subjects of emails which should not have autologin codes added. Passed the user and the wp_mail() arguments.', 'bh-wp-autologin-urls' ),
 			'bh_wp_autologin_urls_get_wp_user'           => __( 'Find the user for an id, username or email address, e.g. from another plugin\'s records.', 'bh-wp-autologin-urls' ),
 			'bh_wp_autologin_urls_should_delete_code_after_use' => __( 'Return false to allow an autologin code to be used more than once, until it expires. Passed the user id.', 'bh-wp-autologin-urls' ),
 			'bh_wp_autologin_urls_send_magic_link_email' => __( 'Return false to stop a magic link email being sent. Passed the autologin URL, the user and the number of seconds until it expires.', 'bh-wp-autologin-urls' ),
@@ -149,7 +149,7 @@ class Settings_Page {
 		$html = '<p>' . sprintf(
 			/* translators: %s is the name of a filter. */
 			esc_html__( 'To exclude emails with particular subjects from having autologin codes added, add regular expressions matching the subjects with the %s filter. e.g. a password reset email does not need an autologin code added to its URLs.', 'bh-wp-autologin-urls' ),
-			'<code>autologin_urls_disallowed_subject_regexes</code>'
+			'<code>bh_wp_autologin_urls_disallowed_subject_regexes</code>'
 		) . '</p>';
 
 		$html .= '<ul>';

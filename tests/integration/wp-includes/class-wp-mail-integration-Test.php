@@ -84,7 +84,7 @@ class WP_Mail_Integration_Test extends \BrianHenryIE\WP_Autologin_URLs\WPUnit_Te
 
 		/**
 		 * This could normally be achieved with:
-		 * `add_filter( 'autologin_urls_for_users', '__return_true' );`
+		 * `add_filter( 'bh_wp_autologin_urls_for_users', '__return_true' );`
 		 * but we want to remove the filter afterwards.
 		 *
 		 * @param bool $should_add_password Variable to change to true if the urls should log in admin users.
@@ -97,7 +97,7 @@ class WP_Mail_Integration_Test extends \BrianHenryIE\WP_Autologin_URLs\WPUnit_Te
 			return true;
 		};
 
-		add_filter( 'autologin_urls_for_users', $should_add_password_filter, 10, 3 );
+		add_filter( 'bh_wp_autologin_urls_for_users', $should_add_password_filter, 10, 3 );
 
 		// The default From address, `wordpress@localhost`, is rejected as invalid by PHPMailer.
 		add_filter(
