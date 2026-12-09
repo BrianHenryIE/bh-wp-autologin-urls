@@ -27,6 +27,8 @@ class Settings implements Settings_Interface, Logger_Settings_Interface {
 	const LOG_LEVEL                       = 'bh_wp_autologin_urls_log_level';
 	const SHOULD_USE_WP_LOGIN             = 'bh_wp_autologin_urls_should_use_wp_login';
 	const MAGIC_LINK_ENABLED              = 'bh_wp_autologin_urls_magic_link_enabled';
+	const SECONDS_UNTIL_EXPIRY            = 'bh_wp_autologin_urls_seconds_until_expiry';
+	const KLAVIYO_PRIVATE_KEY             = 'bh_wp_autologin_urls_klaviyo_private_key';
 
 	const DEFAULT_LOG_LEVEL = LogLevel::NOTICE;
 
@@ -61,7 +63,7 @@ class Settings implements Settings_Interface, Logger_Settings_Interface {
 	 */
 	public function get_expiry_age(): int {
 		$default_expiry_seconds = 604800;
-		$expiry_time            = get_option( 'bh_wp_autologin_urls_seconds_until_expiry', $default_expiry_seconds );
+		$expiry_time            = get_option( self::SECONDS_UNTIL_EXPIRY, $default_expiry_seconds );
 		if ( ! is_numeric( $expiry_time ) ) {
 			return $default_expiry_seconds;
 		}
@@ -169,7 +171,7 @@ class Settings implements Settings_Interface, Logger_Settings_Interface {
 	public function get_plugin_version(): string {
 		return defined( 'BH_WP_AUTOLOGIN_URLS_VERSION' )
 			? constant( 'BH_WP_AUTOLOGIN_URLS_VERSION' )
-			: '2.7.1';
+			: '3.0.0';
 	}
 
 	/**
@@ -201,7 +203,7 @@ class Settings implements Settings_Interface, Logger_Settings_Interface {
 	 * Return the API key to query the Klaviyo API for user details, if entered.
 	 */
 	public function get_klaviyo_private_api_key(): ?string {
-		$saved_klaviyo_key = get_option( 'bh_wp_autologin_urls_klaviyo_private_key', null );
+		$saved_klaviyo_key = get_option( self::KLAVIYO_PRIVATE_KEY, null );
 		if ( is_string( $saved_klaviyo_key ) && '' !== $saved_klaviyo_key ) {
 			return $saved_klaviyo_key;
 		}

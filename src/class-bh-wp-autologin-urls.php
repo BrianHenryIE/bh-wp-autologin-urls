@@ -161,9 +161,8 @@ class BH_WP_Autologin_URLs {
 
 		$plugin_settings_page = new Settings_Page( $this->settings, $this->logger );
 
-		add_action( 'admin_menu', array( $plugin_settings_page, 'add_settings_page' ) );
-		add_action( 'admin_init', array( $plugin_settings_page, 'setup_sections' ) );
-		add_action( 'admin_init', array( $plugin_settings_page, 'setup_fields' ) );
+		add_action( 'init', array( $plugin_settings_page, 'register_page' ) );
+		add_action( 'load-settings_page_bh-wp-autologin-urls', array( $plugin_settings_page, 'warn_of_removed_template_filter' ) );
 
 		$user_edit = new User_Edit( $this->api, $this->settings );
 		add_action( 'edit_user_profile', array( $user_edit, 'make_password_available_on_user_page' ), 1, 1 );
