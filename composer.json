@@ -65,19 +65,26 @@
         "installation-source": "dist",
         "bin": "bin/strauss"
       },
-      "only": ["brianhenryie/strauss"]
+      "only": [
+        "brianhenryie/strauss"
+      ]
     },
     {
       "name": "outlandishideas/wpackagist",
       "type": "composer",
       "url": "https://wpackagist.org",
-      "only": ["wpackagist-plugin/*", "wpackagist-theme/*"]
+      "only": [
+        "wpackagist-plugin/*",
+        "wpackagist-theme/*"
+      ]
     },
     {
       "name": "brianhenryie/bh-wp-rate-limiter",
       "type": "git",
       "url": "https://github.com/brianhenryie/bh-wp-rate-limiter.git",
-      "only": ["brianhenryie/bh-wp-rate-limiter"]
+      "only": [
+        "brianhenryie/bh-wp-rate-limiter"
+      ]
     }
   ],
   "require": {
